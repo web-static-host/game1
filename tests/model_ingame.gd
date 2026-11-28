@@ -1,7 +1,8 @@
 extends SceneTree
 ## Гаврик-модель как в игре: на фоне (снимок комнаты из игры), в игровом размере тела (BODY_W) при
 ## двух приближениях камеры — стоит, идёт, работает молотком (нужен дисплей, напр. xvfb-run):
-##   xvfb-run godot --path . --resolution 1280x720 -s res://tests/model_ingame.gd -- <снимок.png> <фон.png> [#цвет] [форма]
+##   xvfb-run godot --path . --resolution 1280x720 -s res://tests/model_ingame.gd -- <снимок.png> <фон.png> [#цвет] [форма] [вариант лица]
+## Вариант лица — ключ VARIANTS из tests/model_closeup.gd (если его там нет — как в игре).
 
 var _out := "user://ingame.png"
 var _bg := ""
@@ -22,6 +23,9 @@ func _initialize() -> void:
 		_looks["color"] = Color(args[2])
 	if args.size() > 3:
 		_looks["shape"] = int(args[3])
+	if args.size() > 4 and ResourceLoader.exists("res://tests/model_closeup.gd"):
+		var v: Dictionary = (load("res://tests/model_closeup.gd") as GDScript).get_script_constant_map().get("VARIANTS", {})
+		ModelSprites.face1_tune = v.get(args[4], {})
 	_models = ModelSprites.new()
 	root.add_child(_models)
 
