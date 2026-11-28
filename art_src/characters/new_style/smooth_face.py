@@ -29,7 +29,7 @@ H = 0.007          # воксель, м
 # Где на лице рельеф (м: x — вправо, -y — вперёд, z — вверх; рост 2.4): овалы глаза с бровью и рта
 # с запасом; самый верх (скругление к макушке) не трогаем.
 EYE_OVAL = (0.0, 1.915, 0.47, 0.5)      # выпуклость глаза — от 1.42 (ниже белка) до макушки
-MOUTH_OVAL = (0.0, 1.30, 0.31, 0.215)
+MOUTH_OVAL = (0.0, 1.235, 0.33, 0.3)      # с нижней губой (выступ до 0.95 м)
 TOP_KEEP = 2.43
 # Профиль поперёк (по чистым бокам): до какой |x| на этой высоте рельеф.
 ROW = 0.02
@@ -253,13 +253,34 @@ for zz in zs:
     A.append(a_)
     B.append(b_)
 A, B = np.array(A), np.array(B)
+# Низ лица узкий: полоса сбоку там у самого скругления края, изгиб по ней неверен (лицо уходило
+# назад на 5–7 см). Ниже рта изгиб — как у рядов над ним, по полосе подбирается только сдвиг.
+LOW = 1.5
+b_low = float(np.nanmedian(B[(zs >= LOW) & (zs <= 1.7)]))
+for i, zz in enumerate(zs):
+    if zz >= LOW:
+        continue
+    kk = np.abs(gz - zz) < ROW * 0.75
+    lo_x = float(feat_x(zz)) + 0.04
+    m = kk[None, :] & (AXc > lo_x) & (AXc < lo_x + float(clean_w(zz))) & ~np.isnan(hf) & (hf < 0)
+    B[i] = b_low
+    A[i] = float(np.mean(hf[m] - b_low * AXc[m] ** 2)) if m.sum() >= 3 else np.nan
 ok = ~np.isnan(A)
 A = np.interp(zs, zs[ok], A[ok])
 B = np.interp(zs, zs[ok], B[ok])
-g = np.exp(-0.5 * (np.arange(-6, 7) * ROW / 0.035) ** 2)
-g /= g.sum()
-A = np.convolve(np.pad(A, 6, mode='edge'), g, 'same')[6:-6]
-B = np.convolve(np.pad(B, 6, mode='edge'), g, 'same')[6:-6]
+# Сгладить по высоте: в середине и внизу сильно (иначе видна рябь полосами), у макушки слабо
+# (там скругление верхней кромки — его не размывать).
+
+
+def blur(arr, sigma):
+    g = np.exp(-0.5 * (np.arange(-12, 13) * ROW / sigma) ** 2)
+    g /= g.sum()
+    return np.convolve(np.pad(arr, 12, mode="edge"), g, "same")[12:-12]
+
+
+top_w = smooth((zs - 2.1) / 0.15)
+A = blur(A, 0.08) * (1 - top_w) + blur(A, 0.035) * top_w
+B = blur(B, 0.08) * (1 - top_w) + blur(B, 0.035) * top_w
 prof = np.interp(GZ, zs, A) + np.interp(GZ, zs, B) * AXc ** 2
 resid = np.where(known, hf - prof, 0.0)
 # Где тела нет (над макушкой, сбоку) — поправка 0: иначе она уходит туда свободно и тянет лицо.

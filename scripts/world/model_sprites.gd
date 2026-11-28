@@ -35,7 +35,7 @@ const FACE_MODEL := "res://assets/models/blue_buddy.glb"
 ## тёмно-коричневая бровь-дуга со скруглёнными концами, широкий открытый рот буквой D с двумя
 ## зубами и языком, круглый розовый румянец по бокам. Всё — на выпуклой лицевой стороне тела.
 const FACE1_EYE := Vector3(0.0, 1.835, 0.0)
-const FACE1_ER := 0.245
+const FACE1_ER := 0.27
 ## Лицевая сторона: глубина z (к зрителю) в точке (x, y), м — снята с модели (ошибка ~4 мм):
 ## c0 + c1·x² + c2·y + c3·y² + c4·x²·y + c5·x⁴ + c6·y³.
 const FACE1_Z := [-0.646, -1.11234, 1.63187, -0.80379, 0.40844, 0.10162, 0.12766]
@@ -53,12 +53,13 @@ const FACE1_IRIS := Color(0.24, 0.5, 0.9)
 const FACE1_BROW := Color(0.3, 0.16, 0.1)
 ## Рот: от низа нижнего глаза до верха рта, полуширина и высота (м).
 const FACE1_MOUTH_GAP := 0.06
-const FACE1_MOUTH_HW := 0.165
-const FACE1_MOUTH_H := 0.25
-const FACE1_MOUTH := Color(0.34, 0.05, 0.1)
-const FACE1_LIP := Color(0.22, 0.03, 0.07)
-const FACE1_TONGUE := Color(0.88, 0.14, 0.22)
-const FACE1_TOOTH := Color(0.98, 0.97, 0.93)
+const FACE1_MOUTH_HW := 0.215
+const FACE1_MOUTH_H := 0.3
+const FACE1_MOUTH := Color(0.36, 0.02, 0.03)
+const FACE1_TOOTH_W := 0.09
+const FACE1_TOOTH_H := 0.12
+const FACE1_TONGUE := Color(0.94, 0.2, 0.18)
+const FACE1_TOOTH := Color(0.96, 0.92, 0.87)
 ## Румянец: по бокам от нижнего глаза (от его центра, доли радиуса глаза; без глаз — у рта), радиус.
 const FACE1_BLUSH_X := 1.38
 const FACE1_BLUSH_DROP := 0.85
@@ -872,49 +873,76 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			for sx: float in sides:
 				for k in [0.25, 0.6]:
 					parts.append([_copy(model, _lash(p, er, sx, k), Transform3D()), _lash_mat(), keep])
-	# Рот: буква D — верх почти прямой (уголки чуть выше), низ круглый; у грустного — вверх дном.
+	# Рот (как у прототипа): открытая улыбка — верх почти прямой, к середине чуть провисает, низ
+	# круглый, уголки скруглены; внутри тёмно-бордовый, сверху два крупных зуба, внизу слева
+	# красный язык; по краю — лёгкая тень цвета тела. У грустного — вверх дном, без зубов и языка.
 	var k := 1.0 if n > 0 else 1.3
 	var top := (low - er * 1.03 - FACE1_MOUTH_GAP) if n > 0 else (FACE1_EYE.y - 0.12)
 	var hw := FACE1_MOUTH_HW * k
 	var h := FACE1_MOUTH_H * k
-	var mouth := PackedVector2Array()
+	var raw := PackedVector2Array()
 	for i in 25:
 		var x := -hw + 2.0 * hw * i / 24.0
-		mouth.append(Vector2(x, top - 0.045 * k + 0.045 * k * pow(absf(x / hw), 2.2)))
-	for i in range(1, 32):
-		var a := PI * i / 32.0
-		mouth.append(Vector2(hw * cos(a), top - h * pow(sin(a), 0.65)))
+		raw.append(Vector2(x, top - 0.012 * k + 0.018 * k * pow(absf(x / hw), 3.0)))
+	for i in range(1, 40):
+		var a := PI * i / 40.0
+		raw.append(Vector2(hw * cos(a), top - h * sin(a)))
+	if sad:
+		var mid := top - h * 0.5
+		for i in raw.size():
+			raw[i] = Vector2(raw[i].x * 0.8, mid + (mid - raw[i].y) * 0.6 - h * 0.15)
+	# Скруглить уголки: сжать и раздуть обратно со скруглением.
+	var mouth := raw
+	var shrunk := Geometry2D.offset_polygon(raw, -0.045 * k)
+	if not shrunk.is_empty():
+		var grown := Geometry2D.offset_polygon(shrunk[0], 0.045 * k, Geometry2D.JOIN_ROUND)
+		if not grown.is_empty():
+			mouth = grown[0]
 	var teeth := []
 	var tongue := PackedVector2Array()
 	if not sad:
 		for sx in [-1.0, 1.0]:
-			var tw := 0.082 * k
-			var cx: float = sx * 0.046 * k
-			var t0 := top - 0.04 * k
-			var tooth := PackedVector2Array()
-			for i in 9:
-				var a := PI * i / 8.0
-				tooth.append(Vector2(cx + tw * 0.5 * cos(a + PI), t0 - 0.1 * k + 0.02 * k - 0.02 * k * sin(a)))
-			tooth.append(Vector2(cx + tw * 0.5, t0 + 0.03 * k))
-			tooth.append(Vector2(cx - tw * 0.5, t0 + 0.03 * k))
+			var tw := FACE1_TOOTH_W * k
+			var cx: float = sx * (tw * 0.5 + 0.004 * k)
+			var t1 := top - FACE1_TOOTH_H * k
+			var rr := tw * 0.28
+			var tooth := PackedVector2Array([Vector2(cx - tw * 0.5, top + 0.05 * k), Vector2(cx + tw * 0.5, top + 0.05 * k)])
+			for i in 7:
+				var a := PI * 0.5 * i / 6.0
+				tooth.append(Vector2(cx + tw * 0.5 - rr + rr * cos(a), t1 + rr - rr * sin(a)))
+			for i in 7:
+				var a := PI * 0.5 + PI * 0.5 * i / 6.0
+				tooth.append(Vector2(cx - tw * 0.5 + rr + rr * cos(a), t1 + rr - rr * sin(a)))
 			teeth.append_array(Geometry2D.intersect_polygons(tooth, mouth))
-		for i in 32:
-			var a := TAU * i / 32.0
-			tongue.append(Vector2(-0.04 * k + 0.085 * k * cos(a), top - h + 0.045 * k + 0.055 * k * sin(a)))
-	if sad:
-		# Вверх дном, мельче, ниже — как у рисованного.
-		var mid := top - h * 0.5
-		for i in mouth.size():
-			mouth[i] = Vector2(mouth[i].x * 0.8, mid + (mid - mouth[i].y) * 0.6 - h * 0.15)
-	var lip := Geometry2D.offset_polygon(mouth, 0.011 * k)
-	if not lip.is_empty():
-		parts.append([_copy(model, _sticker(lip[0], FACE1_LIFT), Transform3D()), _paint(FACE1_LIP), keep])
-	parts.append([_copy(model, _sticker(mouth, FACE1_LIFT + 0.002), Transform3D()), _paint(FACE1_MOUTH), keep])
+		for i in 40:
+			var a := TAU * i / 40.0
+			tongue.append(Vector2(-0.05 * k + 0.13 * k * cos(a), top - h + 0.05 * k + 0.09 * k * sin(a)))
+	var rim := Geometry2D.offset_polygon(mouth, 0.008 * k, Geometry2D.JOIN_ROUND)
+	if not rim.is_empty():
+		parts.append([_copy(model, _sticker(rim[0], FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
+	# Внутри — глубина: у верха и краёв темнее, к языку светлее.
+	# Цвета рта — свои, без света листа (он их сереет; у прототипа они почти ровные).
+	var mc := Vector2(-0.02 * k, top - h * 0.75)
+	parts.append([_copy(model, _sticker(mouth, FACE1_LIFT + 0.002, func(q: Vector2) -> Color:
+		var d := clampf(((q - mc) * Vector2(1.0 / hw, 1.0 / (h * 0.9))).length(), 0.0, 1.0)
+		return FACE1_MOUTH.lerp(FACE1_MOUTH.darkened(0.45), d)), Transform3D()), _paint_vc(0.6, true), keep])
 	if not tongue.is_empty():
+		var ty := top - h + 0.05 * k
 		for poly in Geometry2D.intersect_polygons(tongue, mouth):
-			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.004), Transform3D()), _paint(FACE1_TONGUE, 0.5, 0.4), keep])
+			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.004, func(q: Vector2) -> Color:
+				return FACE1_TONGUE.lerp(FACE1_TONGUE.darkened(0.25), clampf((ty + 0.09 * k - q.y) / (0.15 * k), 0.0, 1.0))),
+				Transform3D()), _paint_vc(0.3, true), keep])
+		# Блик на языке.
+		var shine := PackedVector2Array()
+		for i in 24:
+			var a := TAU * i / 24.0
+			shine.append(Vector2(-0.075 * k + 0.035 * k * cos(a), top - h + 0.1 * k + 0.016 * k * sin(a)))
+		for poly in Geometry2D.intersect_polygons(shine, mouth):
+			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.005), Transform3D()), _paint_flat(FACE1_TONGUE.lightened(0.45)), keep])
 	for poly in teeth:
-		parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.006), Transform3D()), _paint(FACE1_TOOTH, 0.35), keep])
+		parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.006, func(q: Vector2) -> Color:
+			return FACE1_TOOTH.darkened(0.16).lerp(FACE1_TOOTH, clampf((top - q.y) / (FACE1_TOOTH_H * k), 0.0, 1.0))),
+			Transform3D()), _paint_vc(0.3, true), keep])
 	var eye_c := Vector2(0.0, low) if n > 0 else Vector2(0.0, top + 0.12)
 	var ber := er if n > 0 else FACE1_ER
 	for sx in [-1.0, 1.0]:
@@ -951,7 +979,8 @@ static func face1_normal(x: float, y: float) -> Vector3:
 
 
 ## Плоская фигура (x, y) на лицевой стороне: сетка лежит по выпуклости (треугольники мельче 2 см).
-static func _sticker(poly: PackedVector2Array, lift: float) -> ArrayMesh:
+## shade — цвет в точке (для перехода цвета; материал — _paint_vc).
+static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable()) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var idx := Geometry2D.triangulate_polygon(poly)
@@ -971,6 +1000,8 @@ static func _sticker(poly: PackedVector2Array, lift: float) -> ArrayMesh:
 			continue
 		for q: Vector2 in [a, b, c]:
 			st.set_normal(face1_normal(q.x, q.y))
+			if shade.is_valid():
+				st.set_color(shade.call(q))
 			st.add_vertex(Vector3(q.x, q.y, face1_z(q.x, q.y) + lift))
 	return st.commit()
 
@@ -982,17 +1013,17 @@ func _brow1(model: Node3D, c: Vector2, er: float, sad: bool) -> Array:
 	var rs := PackedFloat32Array()
 	for j in 17:
 		var t := j / 16.0 * 2.0 - 1.0
-		var x := c.x + t * er * 0.84
-		var y := c.y + er * (1.45 - 0.36 * t * t) + (t * er * 0.3 if sad else 0.0)
+		var x := c.x + t * er * 0.98
+		var y := c.y + er * (1.45 - 0.42 * t * t) + (t * er * 0.3 if sad else 0.0)
 		pts.append(Vector3(x, y, face1_z(x, y) + FACE1_LIFT))
-		rs.append(er * (0.26 - 0.05 * t * t))
-	var out := [[_copy(model, _tube_mesh(pts, rs, 0.6), Transform3D()), _paint(FACE1_BROW), _flat(Color(1, 0, 0))]]
+		rs.append(er * (0.25 - 0.05 * t * t))
+	var out := [[_copy(model, _tube_mesh(pts, rs, 0.75), Transform3D()), _paint(FACE1_BROW, 0.35), _flat(Color(1, 0, 0))]]
 	for e in [0, pts.size() - 1]:
 		var cap := SphereMesh.new()
 		cap.radius = 1.0
 		cap.height = 2.0
-		out.append([_copy(model, cap, Transform3D(Basis.from_scale(Vector3(rs[e], rs[e], rs[e] * 0.6)), pts[e])),
-			_paint(FACE1_BROW), _flat(Color(1, 0, 0))])
+		out.append([_copy(model, cap, Transform3D(Basis.from_scale(Vector3(rs[e], rs[e], rs[e] * 0.75)), pts[e])),
+			_paint(FACE1_BROW, 0.35), _flat(Color(1, 0, 0))])
 	return out
 
 
@@ -1008,6 +1039,27 @@ func _paint(c: Color, rough := 0.6, glow := 0.0) -> StandardMaterial3D:
 			m.emission_enabled = true
 			m.emission = c
 			m.emission_energy_multiplier = glow
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_flats[key] = m
+	return _flats[key]
+
+
+## Ровный цвет без света, без отсечения.
+func _paint_flat(c: Color) -> StandardMaterial3D:
+	return _flat(c)
+
+
+## Краска с цветом из вершин (переход цвета в наклейке).
+## flat — без света (свой цвет как есть).
+func _paint_vc(rough := 0.6, flat := false) -> StandardMaterial3D:
+	var key := "paint_vc" + str(rough) + str(flat)
+	if not _flats.has(key):
+		var m := StandardMaterial3D.new()
+		if flat:
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo = true
+		m.vertex_color_is_srgb = true
+		m.roughness = rough
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_flats[key] = m
 	return _flats[key]
