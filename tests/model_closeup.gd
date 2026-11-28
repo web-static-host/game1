@@ -2,7 +2,7 @@ extends SceneTree
 ## Крупно несколько 3D-гавриков (как в игре, слоями ModelSprites) — разглядеть лицо и тело
 ## (нужен дисплей, напр. xvfb-run):
 ##   xvfb-run godot --path . --resolution 1600x900 -s res://tests/model_closeup.gd -- <снимок.png> [форма] [поза] [solo]
-## solo — один жёлтый, очень крупно.
+## solo — один жёлтый, очень крупно; после solo — вариант лица (ключ VARIANTS).
 
 var _out := "user://closeup.png"
 var _shape := CreatureArt.Shape.TRIANGLE
@@ -12,6 +12,12 @@ var _list := []
 var _frame := 0
 var _shot_at := -1
 var _solo := false
+## Варианты лица нового вида для выбора (ModelSprites.face1_tune).
+const VARIANTS := {
+	"A": {},
+	"B": {"er": 0.31, "eye_y": 1.88, "brow": 1.3, "gap": 0.04, "blush_x": 1.25, "blush_drop": 0.75},
+	"C": {"er": 0.29, "eye_y": 1.87, "brow": 1.33, "gap": 0.045, "blush_x": 1.28, "blush_drop": 0.78, "shift": 0.08},
+}
 
 
 func _initialize() -> void:
@@ -23,6 +29,8 @@ func _initialize() -> void:
 	if args.size() > 2:
 		_pose = args[2]
 	_solo = args.size() > 3 and args[3] == "solo"
+	if args.size() > 4:
+		ModelSprites.face1_tune = VARIANTS.get(args[4], {})
 	# Листы чётче обычного: смотрим крупно.
 	ModelSprites.detail = 3.0
 	var base := {"color": Color(1.0, 0.8, 0.1), "shape": _shape, "eyes": 1, "fingers": 4, "size": 0, "pattern": 0}

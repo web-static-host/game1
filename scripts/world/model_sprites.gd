@@ -232,6 +232,9 @@ var _uv_meshes := {}
 var _shaders := {}
 var _flats := {}
 var _skins := {}
+## Для подбора вида (тесты): замена настроек лица нового вида — er, eye_y, shift (сдвиг лица
+## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop.
+static var face1_tune := {}
 
 
 ## Слои гаврика по порядку отрисовки: [ключ листа, чем красить].
@@ -830,14 +833,18 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 ## ресницы; грустный — рот вверх дном без зубов, брови наклонены. -> [части, центры глаз, радиус].
 func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, sad: bool) -> Array:
 	var parts := []
-	var lay := CreatureArt.eye_layout(Vector2.ZERO, FACE1_ER / 0.12, n)
+	var t: Dictionary = face1_tune
+	var eye_y: float = t.get("eye_y", FACE1_EYE.y)
+	var sh: float = t.get("shift", 0.0)
+	var off := Vector2(sh, 0.0)
+	var lay := CreatureArt.eye_layout(Vector2.ZERO, float(t.get("er", FACE1_ER)) / 0.12, n)
 	var er: float = lay[1]
 	var keep := _flat(Color(1, 0, 0))
 	var pts := []
-	var low := FACE1_EYE.y
+	var low := eye_y
 	var ic: Color = IRIS[iris] if (IRIS[iris] as Color).a > 0.0 else FACE1_IRIS
 	for s: Vector2 in lay[0]:
-		var c := Vector2(s.x, FACE1_EYE.y - s.y)
+		var c := Vector2(s.x + sh, eye_y - s.y)
 		low = minf(low, c.y)
 		var front := face1_z(c.x, c.y)
 		pts.append(Vector3(c.x, c.y, front + er * FACE1_EYE_OUT * 0.6))
@@ -877,7 +884,7 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	# круглый, уголки скруглены; внутри тёмно-бордовый, сверху два крупных зуба, внизу слева
 	# красный язык; по краю — лёгкая тень цвета тела. У грустного — вверх дном, без зубов и языка.
 	var k := 1.0 if n > 0 else 1.3
-	var top := (low - er * 1.03 - FACE1_MOUTH_GAP) if n > 0 else (FACE1_EYE.y - 0.12)
+	var top := (low - er * 1.03 - float(t.get("gap", FACE1_MOUTH_GAP))) if n > 0 else (eye_y - 0.12)
 	var hw := FACE1_MOUTH_HW * k
 	var h := FACE1_MOUTH_H * k
 	var raw := PackedVector2Array()
@@ -919,18 +926,18 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			tongue.append(Vector2(-0.05 * k + 0.13 * k * cos(a), top - h + 0.05 * k + 0.09 * k * sin(a)))
 	var rim := Geometry2D.offset_polygon(mouth, 0.008 * k, Geometry2D.JOIN_ROUND)
 	if not rim.is_empty():
-		parts.append([_copy(model, _sticker(rim[0], FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
+		parts.append([_copy(model, _sticker(rim[0], FACE1_LIFT * 0.5, Callable(), off), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
 	# Внутри — глубина: у верха и краёв темнее, к языку светлее.
 	# Цвета рта — свои, без света листа (он их сереет; у прототипа они почти ровные).
 	var mc := Vector2(-0.02 * k, top - h * 0.75)
 	parts.append([_copy(model, _sticker(mouth, FACE1_LIFT + 0.002, func(q: Vector2) -> Color:
 		var d := clampf(((q - mc) * Vector2(1.0 / hw, 1.0 / (h * 0.9))).length(), 0.0, 1.0)
-		return FACE1_MOUTH.lerp(FACE1_MOUTH.darkened(0.45), d)), Transform3D()), _paint_vc(0.6, true), keep])
+		return FACE1_MOUTH.lerp(FACE1_MOUTH.darkened(0.45), d), off), Transform3D()), _paint_vc(0.6, true), keep])
 	if not tongue.is_empty():
 		var ty := top - h + 0.05 * k
 		for poly in Geometry2D.intersect_polygons(tongue, mouth):
 			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.004, func(q: Vector2) -> Color:
-				return FACE1_TONGUE.lerp(FACE1_TONGUE.darkened(0.25), clampf((ty + 0.09 * k - q.y) / (0.15 * k), 0.0, 1.0))),
+				return FACE1_TONGUE.lerp(FACE1_TONGUE.darkened(0.25), clampf((ty + 0.09 * k - q.y) / (0.15 * k), 0.0, 1.0)), off),
 				Transform3D()), _paint_vc(0.3, true), keep])
 		# Блик на языке.
 		var shine := PackedVector2Array()
@@ -938,17 +945,17 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			var a := TAU * i / 24.0
 			shine.append(Vector2(-0.075 * k + 0.035 * k * cos(a), top - h + 0.1 * k + 0.016 * k * sin(a)))
 		for poly in Geometry2D.intersect_polygons(shine, mouth):
-			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.005), Transform3D()), _paint_flat(FACE1_TONGUE.lightened(0.45)), keep])
+			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.005, Callable(), off), Transform3D()), _paint_flat(FACE1_TONGUE.lightened(0.45)), keep])
 	for poly in teeth:
 		parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.006, func(q: Vector2) -> Color:
-			return FACE1_TOOTH.darkened(0.16).lerp(FACE1_TOOTH, clampf((top - q.y) / (FACE1_TOOTH_H * k), 0.0, 1.0))),
+			return FACE1_TOOTH.darkened(0.16).lerp(FACE1_TOOTH, clampf((top - q.y) / (FACE1_TOOTH_H * k), 0.0, 1.0)), off),
 			Transform3D()), _paint_vc(0.3, true), keep])
 	var eye_c := Vector2(0.0, low) if n > 0 else Vector2(0.0, top + 0.12)
 	var ber := er if n > 0 else FACE1_ER
 	for sx in [-1.0, 1.0]:
 		var blush := PackedVector2Array()
-		var bx: float = float(sx) * maxf(FACE1_BLUSH_X * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
-		var bc := Vector2(bx, eye_c.y - FACE1_BLUSH_DROP * ber)
+		var bx: float = sh + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
+		var bc := Vector2(bx, eye_c.y - float(t.get("blush_drop", FACE1_BLUSH_DROP)) * ber)
 		for i in 36:
 			blush.append(bc + Vector2.from_angle(TAU * i / 36.0) * FACE1_BLUSH_R)
 		parts.append([_copy(model, _sticker(blush, FACE1_LIFT), Transform3D()), _paint(FACE1_BLUSH, 0.6, 0.9), keep])
@@ -980,7 +987,8 @@ static func face1_normal(x: float, y: float) -> Vector3:
 
 ## Плоская фигура (x, y) на лицевой стороне: сетка лежит по выпуклости (треугольники мельче 2 см).
 ## shade — цвет в точке (для перехода цвета; материал — _paint_vc).
-static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable()) -> ArrayMesh:
+## off — сдвиг готовой фигуры (цвет shade считается до сдвига).
+static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off := Vector2.ZERO) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var idx := Geometry2D.triangulate_polygon(poly)
@@ -999,10 +1007,11 @@ static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable())
 			stack.append_array([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]])
 			continue
 		for q: Vector2 in [a, b, c]:
-			st.set_normal(face1_normal(q.x, q.y))
 			if shade.is_valid():
 				st.set_color(shade.call(q))
-			st.add_vertex(Vector3(q.x, q.y, face1_z(q.x, q.y) + lift))
+			var w := q + off
+			st.set_normal(face1_normal(w.x, w.y))
+			st.add_vertex(Vector3(w.x, w.y, face1_z(w.x, w.y) + lift))
 	return st.commit()
 
 
@@ -1014,7 +1023,7 @@ func _brow1(model: Node3D, c: Vector2, er: float, sad: bool) -> Array:
 	for j in 17:
 		var t := j / 16.0 * 2.0 - 1.0
 		var x := c.x + t * er * 0.98
-		var y := c.y + er * (1.45 - 0.42 * t * t) + (t * er * 0.3 if sad else 0.0)
+		var y := c.y + er * (float(face1_tune.get("brow", 1.45)) - 0.42 * t * t) + (t * er * 0.3 if sad else 0.0)
 		pts.append(Vector3(x, y, face1_z(x, y) + FACE1_LIFT))
 		rs.append(er * (0.25 - 0.05 * t * t))
 	var out := [[_copy(model, _tube_mesh(pts, rs, 0.75), Transform3D()), _paint(FACE1_BROW, 0.35), _flat(Color(1, 0, 0))]]
