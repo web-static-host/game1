@@ -1,6 +1,10 @@
 ## Модель Hunyuan -> модель для игры: облегчить сетку, уменьшить текстуру, надеть скелет старой
 ## модели (те же имена костей — позы игры работают), кости переставить под новое тело.
-##   python3 rig_hunyuan.py <hunyuan.glb> <старая модель со скелетом.glb> <выход.glb> [граней]
+##   python3 rig_hunyuan.py <hunyuan.glb> <старая модель со скелетом.glb> <выход.glb> [граней] [настройки.json]
+## Настройки (для других форм тела): JOINTS — суставы как ниже; ARM_EDGE — [[z, |x| края тела], …] (за ним —
+## рука), ARM_TOP — выше рука переходит в тело; LEG_TOP — выше ноги нет; ARM_CUTS / LEG_CUTS — высоты локтя
+## и запястья / колена и щиколотки; BY_ISLANDS — руки и ноги отдельными кусками; ARM_BOTTOM — ниже руки нет; PLAIN — тело без текстуры (одним цветом).
+import json
 import sys
 
 import bpy
@@ -8,6 +12,7 @@ import numpy as np
 
 SRC, RIG, DST = sys.argv[1], sys.argv[2], sys.argv[3]
 FACES = int(sys.argv[4]) if len(sys.argv) > 4 else 40000
+CFG = json.load(open(sys.argv[5])) if len(sys.argv) > 5 else {}
 TEX = 1024
 
 # Суставы нового тела (м; x — вправо от гаврика, -y — вперёд, z — вверх), правая сторона:
@@ -22,6 +27,13 @@ JOINTS = {
     "Forearm": ((0.87, 0.0, 1.27), (0.86, -0.04, 0.98)),
     "Hand": ((0.86, -0.04, 0.98), (0.87, -0.05, 0.86)),
 }
+JOINTS.update({k: tuple(tuple(p) for p in v) for k, v in CFG.get("JOINTS", {}).items()})
+ARM_EDGE = CFG.get("ARM_EDGE", [[1.0, 0.54], [1.2, 0.62], [1.4, 0.68], [1.6, 0.74], [1.8, 0.8]])
+ARM_TOP = CFG.get("ARM_TOP", 1.85)
+LEG_TOP = CFG.get("LEG_TOP", 0.8)
+ARM_BOTTOM = CFG.get("ARM_BOTTOM", 0.6)
+ARM_CUTS = CFG.get("ARM_CUTS", [1.27, 0.98])
+LEG_CUTS = CFG.get("LEG_CUTS", [0.48, 0.2])
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=RIG)
@@ -55,6 +67,13 @@ bpy.ops.object.modifier_apply(modifier="Dec")
 print("faces", len(ob.data.polygons))
 
 # Материал: только цвет (матовый), текстура поменьше; карты нормалей и металла не нужны.
+if CFG.get("PLAIN"):
+    plain = bpy.data.materials.new("Body")
+    plain.use_nodes = True
+    plain.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0.92, 0.92, 0.92, 1)
+    plain.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.6
+    ob.data.materials.clear()
+    ob.data.materials.append(plain)
 for mat in ob.data.materials:
     nt = mat.node_tree
     bsdf = nt.nodes["Principled BSDF"]
@@ -115,15 +134,41 @@ def split(z, cuts, names, blend):
 co = np.array([x.co[:] for x in ob.data.vertices])
 ax, z = np.abs(co[:, 0]), co[:, 2]
 # Граница — середина щели между телом и рукой (ниже 1.45 м), выше — плечо: шире и плавнее.
-edge = np.interp(z, [1.0, 1.2, 1.4, 1.6, 1.8], [0.54, 0.62, 0.68, 0.74, 0.8])
-width = 0.03 + smooth((z - 1.4) / 0.3) * 0.1
-armw = smooth((ax - edge) / width + 0.5) * smooth((1.85 - z) / 0.25) * (z > 0.6)
-legw = smooth((0.8 - z) / 0.15) * smooth(ax / 0.07) * (ax < 0.6)
+edge = np.interp(z, [e[0] for e in ARM_EDGE], [e[1] for e in ARM_EDGE])
+width = 0.03 + smooth((z - (ARM_TOP - 0.45)) / 0.3) * 0.1
+armw = smooth((ax - edge) / width + 0.5) * smooth((ARM_TOP - z) / 0.25) * (z > ARM_BOTTOM)
+legw = smooth((LEG_TOP - z) / 0.15) * smooth(ax / 0.07) * (ax < 0.6)
+if CFG.get("BY_ISLANDS"):
+    # Руки и ноги — отдельные куски сетки (attach_limbs.py): веса по кускам, а не по месту.
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    me = ob.data
+    me.calc_loop_triangles()
+    tt = np.zeros(len(me.loop_triangles) * 3, dtype=np.int64)
+    me.loop_triangles.foreach_get("vertices", tt)
+    tt = tt.reshape(-1, 3)
+    r = np.concatenate([tt[:, 0], tt[:, 1], tt[:, 2]])
+    c = np.concatenate([tt[:, 1], tt[:, 2], tt[:, 0]])
+    nv = len(co)
+    _, lab = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(nv, nv)), directed=False)
+    sizes = np.bincount(lab)
+    body_lab = int(np.argmax(sizes))
+    armw = np.zeros(nv)
+    legw = np.zeros(nv)
+    for L in range(len(sizes)):
+        m = lab == L
+        if L == body_lab or sizes[L] < 30:
+            continue
+        if co[m, 2].max() < LEG_TOP + 0.05:
+            legw[m] = 1.0
+        else:
+            armw[m] = 1.0
+    print("кусков сетки:", len(sizes), "рук:", int((armw > 0).sum()), "ног:", int((legw > 0).sum()))
 w = {"Body": 1 - armw - legw}
 for sd, on in ((".R", co[:, 0] > 0), (".L", co[:, 0] <= 0)):
-    for n, part in split(z, (1.27, 0.98), ("UpperArm", "Forearm", "Hand"), (0.07, 0.04)).items():
+    for n, part in split(z, tuple(ARM_CUTS), ("UpperArm", "Forearm", "Hand"), (0.07, 0.04)).items():
         w[n + sd] = part * armw * on
-    for n, part in split(z, (0.48, 0.2), ("Thigh", "Shin", "Foot"), (0.06, 0.04)).items():
+    for n, part in split(z, tuple(LEG_CUTS), ("Thigh", "Shin", "Foot"), (0.06, 0.04)).items():
         w[n + sd] = part * legw * on
 for o in bpy.context.scene.objects:
     o.select_set(o in (arm, ob))

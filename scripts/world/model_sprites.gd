@@ -245,9 +245,28 @@ const FACE1_FIXED := {"er": 0.31, "eye_v": 1.16, "eye_y": 1.75, "shift": 0.08, "
 	"blush_v": 1.2, "mouth_dx": 0.06, "mouth_hw": 0.241, "mouth_h": 0.28, "brow_arch": 0.32, "brow_r": 0.27}
 
 
+## Для показа (тесты): другая модель формы — {форма: {"scene": PackedScene, "path": имя, "z": лицевая
+## сторона как FACE1_Z, "tune": лицо как FACE1_FIXED}}; такая форма — нового вида, лицо своё (стиль 10 + форма).
+static var test_models := {}
+## Лицевая сторона и лицо, с которыми сейчас строится лицо нового вида.
+static var _cur_z: Array = FACE1_Z
+static var _cur_tune := {}
+
+
 ## Настройки лица нового вида: из face1_tune (подбор в тестах), иначе утверждённые.
 static func _face1_cfg() -> Dictionary:
-	return face1_tune if not face1_tune.is_empty() else FACE1_FIXED
+	if not face1_tune.is_empty():
+		return face1_tune
+	return _cur_tune if not _cur_tune.is_empty() else FACE1_FIXED
+
+
+## Модель формы (для показа — подменённая) и вид её лица: 0 — старый, 1 — треугольный нового вида.
+static func model_path(shape: int) -> String:
+	return test_models[shape]["path"] if test_models.has(shape) else MODELS[shape]
+
+
+static func face_style_of(shape: int) -> int:
+	return 10 + shape if test_models.has(shape) else 1 if shape in NEW_RIG else 0
 
 
 ## Слои гаврика по порядку отрисовки: [ключ листа, чем красить].
@@ -265,7 +284,7 @@ static func layers_of(looks: Dictionary, sad := false) -> Array:
 	var iris := 1 if looks.get("albino", false) else 2 if looks.get("melanist", false) else 0
 	if not shape in TEXTURED:
 		out.append(["face/%d/%d/%d/%d/%d" % [clampi(int(looks.get("eyes", 1)), 0, 9), iris,
-			1 if looks.get("female", false) else 0, 1 if shape in NEW_RIG else 0, 1 if sad else 0], Tint.BODY])
+			1 if looks.get("female", false) else 0, face_style_of(shape), 1 if sad else 0], Tint.BODY])
 	if looks.get("hair", false):
 		out.append(["hair", Tint.HAIR])
 	if looks.get("horn", false):
@@ -413,9 +432,15 @@ func _bake(key: String, attempt: int):
 	var rows := ceili(names.size() / float(COLS))
 	# Лицо нового вида снимается на своём теле (оно закрывает лицо там, где впереди).
 	var face_style := int(p[4]) if kind == "face" else 0
-	var path: String = MODELS[shape] if kind in ["body", "pattern", "gills", "tool"] \
-		else MODELS[CreatureArt.Shape.TRIANGLE] if face_style == 1 else FACE_MODEL
-	var scene: PackedScene = load(path)
+	var path: String = model_path(shape) if kind in ["body", "pattern", "gills", "tool"] \
+		else MODELS[CreatureArt.Shape.TRIANGLE] if face_style == 1 \
+		else model_path(face_style - 10) if face_style >= 10 else FACE_MODEL
+	var scene: PackedScene = null
+	for s in test_models:
+		if test_models[s]["path"] == path:
+			scene = test_models[s]["scene"]
+	if scene == null:
+		scene = load(path)
 	var skin: bool = shape in TEXTURED and path == MODELS[shape]
 	var new_rig := _is_new_rig(path)
 	# Части лица (Approved_*) — из старой модели.
@@ -777,8 +802,13 @@ func _extra_fingers(skel: Skeleton3D, fingers: int) -> Array:
 ## -> [части, центры глаз, радиус глаза].
 ## style 1 — лицо нового вида (_face1_parts).
 func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: bool, female: bool, sad: bool, style := 0) -> Array:
-	if style == 1:
-		return _face1_parts(model, n, iris, closed, female, sad)
+	if style == 1 or style >= 10:
+		_cur_z = test_models[style - 10]["z"] if style >= 10 else FACE1_Z
+		_cur_tune = test_models[style - 10]["tune"] if style >= 10 else {}
+		var res := _face1_parts(model, n, iris, closed, female, sad)
+		_cur_z = FACE1_Z
+		_cur_tune = {}
+		return res
 	var parts := []
 	var lay := CreatureArt.eye_layout(Vector2.ZERO, ART_W, n)
 	var spots: Array = lay[0]
@@ -1015,7 +1045,7 @@ static func _side_eye_x(spots: Array, sx: float) -> float:
 
 ## Глубина лицевой стороны нового тела в точке (x, y) и её нормаль (оси модели).
 static func face1_z(x: float, y: float) -> float:
-	var c: Array = FACE1_Z
+	var c: Array = _cur_z
 	var x2 := x * x
 	return c[0] + c[1] * x2 + c[2] * y + c[3] * y * y + c[4] * x2 * y + c[5] * x2 * x2 + c[6] * y * y * y
 
@@ -1223,6 +1253,9 @@ void fragment() {
 
 
 static func _is_new_rig(path: String) -> bool:
+	for s in test_models:
+		if test_models[s]["path"] == path:
+			return true
 	for s in NEW_RIG:
 		if MODELS[s] == path:
 			return true
