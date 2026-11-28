@@ -62,6 +62,8 @@ func _initialize() -> void:
 					if p.begins_with(k):
 						pose = p + "@" + POSE_TOOL[k]
 				_list.append([base.duplicate(), pose, p])
+		_ when _mode.begins_with("big:"):
+			_list.append([base.duplicate(), _mode.substr(4), ""])
 		_:
 			for m in [[{}, "idle"], [{}, "walk0"], [{}, "work0@hammer"], [{}, "blink"], [{"eyes": 2}, "idle"],
 					[{"female": true}, "idle"], [{"sad": true}, "idle"], [{"eyes": 3}, "idle"]]:
@@ -109,6 +111,9 @@ func _build() -> void:
 	layer.add_child(node)
 	var font: Font = load("res://assets/fonts/Inter-Bold.otf")
 	node.draw.connect(func() -> void:
+		if _mode.begins_with("big:"):
+			ModelSprites.draw_creature(node, _list[0][1], Vector2(640, 690), 330.0, _list[0][0])
+			return
 		if _mode == "overview":
 			# Крупно — стоит; справа — в игровом размере позы и мутации.
 			ModelSprites.draw_creature(node, "idle", Vector2(260, 690), 330.0, _list[0][0])
@@ -131,7 +136,7 @@ func _build() -> void:
 	var labels := Node2D.new()
 	layer.add_child(labels)
 	labels.draw.connect(func() -> void:
-		if _mode == "overview":
+		if _mode == "overview" or _mode.begins_with("big:"):
 			return
 		var rows := ceili(_list.size() / 8.0)
 		var ch := 720.0 / rows

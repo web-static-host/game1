@@ -3,7 +3,8 @@
 ##   python3 rig_hunyuan.py <hunyuan.glb> <старая модель со скелетом.glb> <выход.glb> [граней] [настройки.json]
 ## Настройки (для других форм тела): JOINTS — суставы как ниже; ARM_EDGE — [[z, |x| края тела], …] (за ним —
 ## рука), ARM_TOP — выше рука переходит в тело; LEG_TOP — выше ноги нет; ARM_CUTS / LEG_CUTS — высоты локтя
-## и запястья / колена и щиколотки; BY_ISLANDS — руки и ноги отдельными кусками; ARM_BOTTOM — ниже руки нет; PLAIN — тело без текстуры (одним цветом).
+## и запястья / колена и щиколотки; MERGE — склеить швы сетки; DETACH_ARMS_BELOW — ниже этой высоты отделить руку от бока; ARM_BY_NORMAL — [|x| от, до, z до]: полоса у бока, где рука и бок
+## различаются по направлению поверхности; ARM_SOFT — насколько мягче граница руки у плеча; BY_ISLANDS — руки и ноги отдельными кусками; ARM_BOTTOM — ниже руки нет; PLAIN — тело без текстуры (одним цветом).
 import json
 import sys
 
@@ -60,6 +61,15 @@ if abs(k - 1) < 1e-3:
 ob.data.vertices.foreach_set("co", ((v - c) * k).astype(np.float32).ravel())
 ob.data.update()
 
+if CFG.get("MERGE"):
+    # Швы развёртки разрезают сетку на лоскуты: склеить совпадающие вершины (форма та же).
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    bm.to_mesh(ob.data)
+    bm.free()
+    ob.data.update()
 m = ob.modifiers.new("Dec", 'DECIMATE')
 m.ratio = min(1.0, FACES / len(ob.data.polygons))
 m.use_collapse_triangulate = True
@@ -131,39 +141,123 @@ def split(z, cuts, names, blend):
     return out
 
 
-co = np.array([x.co[:] for x in ob.data.vertices])
-ax, z = np.abs(co[:, 0]), co[:, 2]
-# Граница — середина щели между телом и рукой (ниже 1.45 м), выше — плечо: шире и плавнее.
-edge = np.interp(z, [e[0] for e in ARM_EDGE], [e[1] for e in ARM_EDGE])
-width = 0.03 + smooth((z - (ARM_TOP - 0.45)) / 0.3) * 0.1
-armw = smooth((ax - edge) / width + 0.5) * smooth((ARM_TOP - z) / 0.25) * (z > ARM_BOTTOM)
-legw = smooth((LEG_TOP - z) / 0.15) * smooth(ax / 0.07) * (ax < 0.6)
-if CFG.get("BY_ISLANDS"):
-    # Руки и ноги — отдельные куски сетки (attach_limbs.py): веса по кускам, а не по месту.
+def arm_leg_weights():
+    """Доли руки и ноги каждой вершины (по месту, поверхности или кускам) -> co, z, armw, legw."""
+    co = np.array([x.co[:] for x in ob.data.vertices])
+    ax, z = np.abs(co[:, 0]), co[:, 2]
+    # Граница — середина щели между телом и рукой (ниже 1.45 м), выше — плечо: шире и плавнее.
+    edge = np.interp(z, [e[0] for e in ARM_EDGE], [e[1] for e in ARM_EDGE])
+    width = 0.03 + smooth((z - (ARM_TOP - 0.45)) / 0.3) * CFG.get("ARM_SOFT", 0.1)
+    armw = smooth((ax - edge) / width + 0.5) * smooth((ARM_TOP - z) / 0.25) * (z > ARM_BOTTOM)
+    legw = smooth((LEG_TOP - z) / 0.15) * smooth(ax / 0.07) * (ax < 0.6)
+    if "ARM_BY_NORMAL" in CFG:
+        # Рука прилегает к боку по всей длине: в полосе у бока — по направлению поверхности: бок тела
+        # смотрит наружу (+x), внутренняя сторона руки — к телу; дальше полосы — рука целиком.
+        x_lo, x_hi, z_top = CFG["ARM_BY_NORMAL"]
+        nx = np.array([vv.normal[0] for vv in ob.data.vertices]) * np.sign(co[:, 0])
+        band = (ax > x_lo) & (ax < x_hi) & (z < z_top) & (z > ARM_BOTTOM)
+        nz = np.array([vv.normal[2] for vv in ob.data.vertices])
+        # Нижние скруглённые углы тела смотрят вбок-вниз — это тело, не рука.
+        armw = np.where(band, ((nx < 0.25) & ~((nz < -0.35) & (ax < 0.835))).astype(float), armw)
+        armw = np.where((ax >= x_hi) & (z < z_top) & (z > ARM_BOTTOM), 1.0, armw)
+        # Внизу тело скругляется уже полосы — там всё, что в полосе, — кисть.
+        armw = np.where((ax > x_lo) & (z < CFG.get("HAND_BELOW", 0.0)) & (z > ARM_BOTTOM), 1.0, armw)
+    if CFG.get("BY_ISLANDS"):
+        # Руки и ноги — отдельные куски сетки (attach_limbs.py): веса по кускам, а не по месту.
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import connected_components
+        me = ob.data
+        me.calc_loop_triangles()
+        tt = np.zeros(len(me.loop_triangles) * 3, dtype=np.int64)
+        me.loop_triangles.foreach_get("vertices", tt)
+        tt = tt.reshape(-1, 3)
+        r = np.concatenate([tt[:, 0], tt[:, 1], tt[:, 2]])
+        c = np.concatenate([tt[:, 1], tt[:, 2], tt[:, 0]])
+        nv = len(co)
+        _, lab = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(nv, nv)), directed=False)
+        sizes = np.bincount(lab)
+        body_lab = int(np.argmax(sizes))
+        armw = np.zeros(nv)
+        legw = np.zeros(nv)
+        for L in range(len(sizes)):
+            m = lab == L
+            if L == body_lab or sizes[L] < 30:
+                continue
+            if co[m, 2].max() < LEG_TOP + 0.05:
+                legw[m] = 1.0
+            else:
+                armw[m] = 1.0
+        print("кусков сетки:", len(sizes), "рук:", int((armw > 0).sum()), "ног:", int((legw > 0).sum()))
+    return co, z, armw, legw
+
+
+co, z, armw, legw = arm_leg_weights()
+def islands(obj):
+    """Номер куска сетки у каждой вершины и номер самого большого (тела)."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    me = ob.data
-    me.calc_loop_triangles()
-    tt = np.zeros(len(me.loop_triangles) * 3, dtype=np.int64)
-    me.loop_triangles.foreach_get("vertices", tt)
+    m = obj.data
+    m.calc_loop_triangles()
+    tt = np.zeros(len(m.loop_triangles) * 3, dtype=np.int64)
+    m.loop_triangles.foreach_get("vertices", tt)
     tt = tt.reshape(-1, 3)
-    r = np.concatenate([tt[:, 0], tt[:, 1], tt[:, 2]])
-    c = np.concatenate([tt[:, 1], tt[:, 2], tt[:, 0]])
-    nv = len(co)
-    _, lab = connected_components(coo_matrix((np.ones(len(r)), (r, c)), shape=(nv, nv)), directed=False)
-    sizes = np.bincount(lab)
-    body_lab = int(np.argmax(sizes))
-    armw = np.zeros(nv)
-    legw = np.zeros(nv)
-    for L in range(len(sizes)):
-        m = lab == L
-        if L == body_lab or sizes[L] < 30:
-            continue
-        if co[m, 2].max() < LEG_TOP + 0.05:
-            legw[m] = 1.0
-        else:
-            armw[m] = 1.0
-    print("кусков сетки:", len(sizes), "рук:", int((armw > 0).sum()), "ног:", int((legw > 0).sum()))
+    nv = len(m.vertices)
+    rr = np.concatenate([tt[:, 0], tt[:, 1], tt[:, 2]])
+    cc = np.concatenate([tt[:, 1], tt[:, 2], tt[:, 0]])
+    _, lab = connected_components(coo_matrix((np.ones(len(rr)), (rr, cc)), shape=(nv, nv)), directed=False)
+    return lab, int(np.argmax(np.bincount(lab)))
+
+
+def final_arm(co, z, armw, legw, zd):
+    """Доли руки после разреза: за краем бока ниже плеча — рука; куски, отделённые от тела (не ноги), —
+    рука; кусочки тела, окружённые рукой, — рука."""
+    ax = np.abs(co[:, 0])
+    armw = np.where((ax > 0.84) & (z < zd) & (z > ARM_BOTTOM), 1.0, armw)
+    lab, main = islands(ob)
+    loose = (lab != main) & (z > LEG_TOP) & (ax > 0.6)
+    armw = np.where(loose, 1.0, armw)
+    legw = np.where(loose, 0.0, legw)
+    return armw, legw
+
+
+if "DETACH_ARMS_BELOW" in CFG:
+    # Рука срослась с боком (одна поверхность): ниже плеча разрезать — грани, где рука и тело
+    # вместе, удалить, срезы закрыть; иначе поднятая рука тянет за собой полоску бока. Несколько
+    # проходов: после разреза доли руки уточняются — пока смешанных граней не останется.
+    import bmesh
+    zd = CFG["DETACH_ARMS_BELOW"]
+    for it in range(4):
+        armw, legw = final_arm(co, z, armw, legw, zd)
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bm.verts.ensure_lookup_table()
+        # Кусочки тела, со всех сторон окружённые рукой (остаются висеть каплей), — тоже рукой.
+        for _ in range(3):
+            for vv in bm.verts:
+                if armw[vv.index] < 0.5 and abs(vv.co.x) > 0.7 and vv.co.z < zd:
+                    nb = [e.other_vert(vv).index for e in vv.link_edges]
+                    if nb and np.mean([armw[i] > 0.5 for i in nb]) > 0.6:
+                        armw[vv.index] = 1.0
+        kill = [f for f in bm.faces if len({armw[v.index] > 0.5 for v in f.verts}) > 1
+                and max(v.co.z for v in f.verts) < zd and min(abs(v.co.x) for v in f.verts) > 0.6]
+        if not kill:
+            bm.free()
+            break
+        around = {e for f in kill for e in f.edges}
+        bmesh.ops.delete(bm, geom=kill, context='FACES')
+        # Закрыть только новые срезы (у импортированной сетки есть и швы развёртки).
+        edges = [e for e in around if e.is_valid and e.is_boundary]
+        bmesh.ops.holes_fill(bm, edges=edges, sides=0)
+        bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        keep = np.array([armw[v.index] for v in bm.verts])
+        bm.to_mesh(ob.data)
+        bm.free()
+        ob.data.update()
+        print("проход", it, "рука отделена от бока: удалено граней", len(kill), "закрыто краёв", len(edges))
+        co, z, armw0, legw = arm_leg_weights()
+        # Доли руки — те, по которым резали (вершины после разреза те же).
+        armw = np.maximum(armw0, keep[:len(armw0)])
+    armw, legw = final_arm(co, z, armw, legw, zd)
 w = {"Body": 1 - armw - legw}
 for sd, on in ((".R", co[:, 0] > 0), (".L", co[:, 0] <= 0)):
     for n, part in split(z, tuple(ARM_CUTS), ("UpperArm", "Forearm", "Hand"), (0.07, 0.04)).items():
