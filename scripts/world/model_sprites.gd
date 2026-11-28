@@ -23,7 +23,7 @@ const MODELS := {
 ## Модели нового вида (тело — по модели Hunyuan): скелет с теми же именами костей, но суставы в
 ## других местах — позы переносятся направлениями со старой модели (FACE_MODEL); лицо — слоем
 ## своего вида (FACE1), лишние пальцы-капсулы старой модели не ставятся.
-const NEW_RIG := [CreatureArt.Shape.TRIANGLE]
+const NEW_RIG := [CreatureArt.Shape.TRIANGLE, CreatureArt.Shape.SQUARE, CreatureArt.Shape.ROUND]
 ## Модели с лицом в текстуре (тело красится по маске текстуры, shaders/model_skin.gdshader; лица
 ## слоем нет — без мутаций глаз). Сейчас таких нет: прежняя такая модель — в art_src
 ## (buddy_triangle_textured.glb).
@@ -39,6 +39,12 @@ const FACE1_ER := 0.27
 ## Лицевая сторона: глубина z (к зрителю) в точке (x, y), м — снята с модели (ошибка ~4 мм):
 ## c0 + c1·x² + c2·y + c3·y² + c4·x²·y + c5·x⁴ + c6·y³.
 const FACE1_Z := [-0.646, -1.11234, 1.63187, -0.80379, 0.40844, 0.10162, 0.12766]
+## Лицевая сторона у каждой формы нового вида (те же члены, что FACE1_Z; сняты с моделей).
+const FACE_Z := {
+	CreatureArt.Shape.TRIANGLE: FACE1_Z,
+	CreatureArt.Shape.SQUARE: [0.3285, 0.0195, 0.17324, -0.05925, -0.00787, -0.12696, 0.00163],
+	CreatureArt.Shape.ROUND: [0.28267, -0.38527, 0.40852, -0.13265, 0.0095, -0.31832, 0.00925],
+}
 ## Наклейки (рот, румянец) и бровь — над поверхностью на столько (м): с запасом на её неточность.
 const FACE1_LIFT := 0.02
 ## Глаз: насколько выступает (доля радиуса) и глубина шара (доля радиуса).
@@ -265,8 +271,9 @@ static func model_path(shape: int) -> String:
 	return test_models[shape]["path"] if test_models.has(shape) else MODELS[shape]
 
 
+## Вид лица: 0 — старый (детали старой модели), 10 + форма — новый, по лицевой стороне этой формы.
 static func face_style_of(shape: int) -> int:
-	return 10 + shape if test_models.has(shape) else 1 if shape in NEW_RIG else 0
+	return 10 + shape if test_models.has(shape) or shape in NEW_RIG else 0
 
 
 ## Слои гаврика по порядку отрисовки: [ключ листа, чем красить].
@@ -366,9 +373,10 @@ func _start() -> void:
 	var base: Array[String] = []
 	for s in MODELS:
 		base.append("body/%d/0/4/0" % s)
-	base.append("face/1/0/0/0/0")
-	if not NEW_RIG.is_empty():
-		base.append("face/1/0/0/1/0")
+	for s in MODELS:
+		var key := "face/1/0/0/%d/0" % face_style_of(s)
+		if not key in base:
+			base.append(key)
 	for attempt in 3:
 		var ok := true
 		for key in base:
@@ -803,8 +811,9 @@ func _extra_fingers(skel: Skeleton3D, fingers: int) -> Array:
 ## style 1 — лицо нового вида (_face1_parts).
 func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: bool, female: bool, sad: bool, style := 0) -> Array:
 	if style == 1 or style >= 10:
-		_cur_z = test_models[style - 10]["z"] if style >= 10 else FACE1_Z
-		_cur_tune = test_models[style - 10]["tune"] if style >= 10 else {}
+		var fs := style - 10
+		_cur_z = FACE1_Z if style < 10 else test_models[fs]["z"] if test_models.has(fs) else FACE_Z.get(fs, FACE1_Z)
+		_cur_tune = test_models[fs]["tune"] if style >= 10 and test_models.has(fs) else {}
 		var res := _face1_parts(model, n, iris, closed, female, sad)
 		_cur_z = FACE1_Z
 		_cur_tune = {}
