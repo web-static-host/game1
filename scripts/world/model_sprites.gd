@@ -235,7 +235,9 @@ var _shaders := {}
 var _flats := {}
 var _skins := {}
 ## Для подбора вида (тесты): замена настроек лица нового вида — er, eye_y, shift (сдвиг лица
-## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop.
+## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop; eye_v (вытянутость глаза
+## по высоте), eye_dx (сдвиг глаза с бровью вбок сверх shift), brow_dx, brow_w (полуширина брови,
+## доли радиуса), blush_dx, blush_v (вытянутость румянца), mouth_dx, mouth_hw, mouth_h.
 static var face1_tune := {}
 
 
@@ -838,15 +840,17 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	var t: Dictionary = face1_tune
 	var eye_y: float = t.get("eye_y", FACE1_EYE.y)
 	var sh: float = t.get("shift", 0.0)
-	var off := Vector2(sh, 0.0)
+	var off := Vector2(sh + float(t.get("mouth_dx", 0.0)), 0.0)
 	var lay := CreatureArt.eye_layout(Vector2.ZERO, float(t.get("er", FACE1_ER)) / 0.12, n)
 	var er: float = lay[1]
 	var keep := _flat(Color(1, 0, 0))
 	var pts := []
+	var ev: float = t.get("eye_v", 1.03)
+	var edx: float = t.get("eye_dx", 0.0)
 	var low := eye_y
 	var ic: Color = IRIS[iris] if (IRIS[iris] as Color).a > 0.0 else FACE1_IRIS
 	for s: Vector2 in lay[0]:
-		var c := Vector2(s.x + sh, eye_y - s.y)
+		var c := Vector2(s.x + sh + edx, eye_y - s.y)
 		low = minf(low, c.y)
 		var front := face1_z(c.x, c.y)
 		pts.append(Vector3(c.x, c.y, front + er * FACE1_EYE_OUT * 0.6))
@@ -856,7 +860,7 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 		ball.radial_segments = 48
 		ball.rings = 24
 		var at := Vector3(c.x, c.y, front + er * (FACE1_EYE_OUT - FACE1_EYE_DEPTH))
-		var mi := _copy(model, ball, Transform3D(Basis.from_scale(Vector3(er, er * 1.03, er * FACE1_EYE_DEPTH)), at))
+		var mi := _copy(model, ball, Transform3D(Basis.from_scale(Vector3(er, er * ev, er * FACE1_EYE_DEPTH)), at))
 		if closed:
 			parts.append([mi, _white(), _flat(Color(1, 1, 0))])
 		else:
@@ -866,8 +870,8 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 		var hole := PackedVector2Array()
 		for i in 48:
 			var d := Vector2.from_angle(TAU * i / 48.0)
-			ring.append(c + d * Vector2(er * 0.99, er * 1.02))
-			hole.append(c + d * Vector2(er * 0.92, er * 0.95))
+			ring.append(c + d * Vector2(er * 0.99, er * (ev - 0.01)))
+			hole.append(c + d * Vector2(er * 0.92, er * (ev - 0.08)))
 		for poly in Geometry2D.clip_polygons(ring, hole):
 			if not Geometry2D.is_polygon_clockwise(poly):
 				parts.append([_copy(model, _sticker(poly, FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.62, 0.62, 0.62)), _flat(Color(1, 1, 0))])
@@ -886,9 +890,9 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	# круглый, уголки скруглены; внутри тёмно-бордовый, сверху два крупных зуба, внизу слева
 	# красный язык; по краю — лёгкая тень цвета тела. У грустного — вверх дном, без зубов и языка.
 	var k := 1.0 if n > 0 else 1.3
-	var top := (low - er * 1.03 - float(t.get("gap", FACE1_MOUTH_GAP))) if n > 0 else (eye_y - 0.12)
-	var hw := FACE1_MOUTH_HW * k
-	var h := FACE1_MOUTH_H * k
+	var top := (low - er * ev - float(t.get("gap", FACE1_MOUTH_GAP))) if n > 0 else (eye_y - 0.12)
+	var hw: float = float(t.get("mouth_hw", FACE1_MOUTH_HW)) * k
+	var h: float = float(t.get("mouth_h", FACE1_MOUTH_H)) * k
 	var raw := PackedVector2Array()
 	for i in 25:
 		var x := -hw + 2.0 * hw * i / 24.0
@@ -957,10 +961,10 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	var ber := er if n > 0 else FACE1_ER
 	for sx in [-1.0, 1.0]:
 		var blush := PackedVector2Array()
-		var bx: float = sh + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
+		var bx: float = sh + float(t.get("blush_dx", 0.0)) + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
 		var bc := Vector2(bx, eye_c.y - float(t.get("blush_drop", FACE1_BLUSH_DROP)) * ber)
 		for i in 36:
-			blush.append(bc + Vector2.from_angle(TAU * i / 36.0) * FACE1_BLUSH_R)
+			blush.append(bc + Vector2.from_angle(TAU * i / 36.0) * Vector2(1.0, float(t.get("blush_v", 1.0))) * FACE1_BLUSH_R)
 		parts.append([_copy(model, _sticker(blush, FACE1_LIFT), Transform3D()), _paint(FACE1_BLUSH, 0.6, 0.9), keep])
 	return [parts, pts, er]
 
@@ -1041,10 +1045,10 @@ func _brow1(model: Node3D, c: Vector2, er: float, sad: bool) -> Array:
 	var rs := PackedFloat32Array()
 	for j in 17:
 		var t := j / 16.0 * 2.0 - 1.0
-		var x := c.x + t * er * 0.98
-		var y := c.y + er * (float(face1_tune.get("brow", 1.45)) - 0.42 * t * t) + (t * er * 0.3 if sad else 0.0)
+		var x := c.x + float(face1_tune.get("brow_dx", 0.0)) + t * er * float(face1_tune.get("brow_w", 0.98))
+		var y := c.y + er * (float(face1_tune.get("brow", 1.45)) - float(face1_tune.get("brow_arch", 0.42)) * t * t) + (t * er * 0.3 if sad else 0.0)
 		pts.append(Vector3(x, y, face1_z(x, y) + FACE1_LIFT))
-		rs.append(er * (0.25 - 0.05 * t * t))
+		rs.append(er * (float(face1_tune.get("brow_r", 0.25)) - 0.05 * t * t))
 	var out := [[_copy(model, _tube_mesh(pts, rs, 0.75), Transform3D()), _paint(FACE1_BROW, 0.35), _flat(Color(1, 0, 0))]]
 	for e in [0, pts.size() - 1]:
 		var cap := SphereMesh.new()

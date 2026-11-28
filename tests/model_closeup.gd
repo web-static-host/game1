@@ -17,6 +17,9 @@ const VARIANTS := {
 	"A": {},
 	"B": {"er": 0.31, "eye_y": 1.88, "brow": 1.3, "gap": 0.04, "blush_x": 1.25, "blush_drop": 0.75},
 	"C": {"er": 0.29, "eye_y": 1.87, "brow": 1.33, "gap": 0.045, "blush_x": 1.28, "blush_drop": 0.78, "shift": 0.08},
+	"D": {"er": 0.31, "eye_v": 1.16, "eye_y": 1.75, "shift": 0.08, "eye_dx": 0.08, "brow": 1.74, "brow_dx": -0.055,
+		"brow_w": 0.85, "gap": 0.08, "blush_x": 1.18, "blush_drop": 1.23, "blush_dx": 0.04, "blush_v": 1.2,
+		"mouth_dx": 0.06, "mouth_hw": 0.241, "mouth_h": 0.28, "brow_arch": 0.32, "brow_r": 0.27},
 }
 
 
