@@ -508,6 +508,8 @@ func _bake(key: String, attempt: int):
 				parts.append_array(face[0])
 				eye_pts = face[1]
 				eye_r = face[2]
+				if face.size() > 3:
+					parts.append([_dup(body), _blush_mat(face[3], false), _blush_mat(face[3], true)])
 			"pattern", "gills":
 				var eff := int(p[2]) if kind == "pattern" else 3
 				var prm := {"grow": 0.004, "gill": GILLS[shape]}
@@ -959,14 +961,14 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			Transform3D()), _paint_vc(0.3, true), keep])
 	var eye_c := Vector2(0.0, low) if n > 0 else Vector2(0.0, top + 0.12)
 	var ber := er if n > 0 else FACE1_ER
+	# Румянец — не деталь, а цвет на самом теле: круги (x, y, радиус по x, по y) рисуются на копии тела
+	# (_blush_mat), поэтому лежат ровно по его поверхности и не выходят за край.
+	var blush := []
 	for sx in [-1.0, 1.0]:
-		var blush := PackedVector2Array()
 		var bx: float = sh + float(t.get("blush_dx", 0.0)) + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
-		var bc := Vector2(bx, eye_c.y - float(t.get("blush_drop", FACE1_BLUSH_DROP)) * ber)
-		for i in 36:
-			blush.append(bc + Vector2.from_angle(TAU * i / 36.0) * Vector2(1.0, float(t.get("blush_v", 1.0))) * FACE1_BLUSH_R)
-		parts.append([_copy(model, _sticker(blush, FACE1_LIFT), Transform3D()), _paint(FACE1_BLUSH, 0.6, 0.9), keep])
-	return [parts, pts, er]
+		blush.append(Vector4(bx, eye_c.y - float(t.get("blush_drop", FACE1_BLUSH_DROP)) * ber,
+			FACE1_BLUSH_R, FACE1_BLUSH_R * float(t.get("blush_v", 1.0))))
+	return [parts, pts, er, blush]
 
 
 ## Сдвиг контура на d (м). Geometry2D считает в своих единицах и скругляет дуги с допуском ~0,25
@@ -1079,6 +1081,58 @@ func _paint(c: Color, rough := 0.6, glow := 0.0) -> StandardMaterial3D:
 ## Ровный цвет без света, без отсечения.
 func _paint_flat(c: Color) -> StandardMaterial3D:
 	return _flat(c)
+
+
+## Румянец на теле: копия тела чуть поверх (по нормали), видна только внутри кругов (в осях позы
+## покоя: UV — x, y, UV2.x — z; только лицевая сторона). Мягкий край; для маски — R по кругу.
+func _blush_mat(circles: Array, mask: bool) -> ShaderMaterial:
+	var sh: Shader = _shaders.get("blush_shader")
+	if sh == null:
+		sh = Shader.new()
+		sh.code = BLUSH_SHADER
+		_shaders["blush_shader"] = sh
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("c1", circles[0] if circles.size() > 0 else Vector4(0, 0, 0, 0))
+	m.set_shader_parameter("c2", circles[1] if circles.size() > 1 else Vector4(0, 0, 0, 0))
+	m.set_shader_parameter("col", FACE1_BLUSH)
+	m.set_shader_parameter("mask", mask)
+	return m
+
+
+const BLUSH_SHADER := """shader_type spatial;
+render_mode cull_back;
+uniform vec4 c1;
+uniform vec4 c2;
+uniform vec3 col : source_color;
+uniform bool mask = false;
+varying vec3 rest;
+void vertex() {
+	rest = vec3(UV, UV2.x);
+	VERTEX += NORMAL * 0.004;
+}
+float spot(vec4 c) {
+	if (c.z <= 0.0) {
+		return 0.0;
+	}
+	float d = length((rest.xy - c.xy) / c.zw);
+	return 1.0 - smoothstep(0.9, 1.0, d);
+}
+void fragment() {
+	float a = max(spot(c1), spot(c2)) * step(0.15, rest.z);
+	if (a < 0.5) {
+		discard;
+	}
+	if (mask) {
+		ALBEDO = vec3(0.0);
+		EMISSION = vec3(1.0, 0.0, 0.0);
+	} else {
+		ALBEDO = col;
+		ROUGHNESS = 0.6;
+		EMISSION = col * 0.9;
+	}
+}
+"""
 
 
 ## Краска с цветом из вершин (переход цвета в наклейке).
