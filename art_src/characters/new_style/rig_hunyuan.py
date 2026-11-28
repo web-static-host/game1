@@ -3,7 +3,7 @@
 ##   python3 rig_hunyuan.py <hunyuan.glb> <старая модель со скелетом.glb> <выход.glb> [граней] [настройки.json]
 ## Настройки (для других форм тела): JOINTS — суставы как ниже; ARM_EDGE — [[z, |x| края тела], …] (за ним —
 ## рука), ARM_TOP — выше рука переходит в тело; LEG_TOP — выше ноги нет; ARM_CUTS / LEG_CUTS — высоты локтя
-## и запястья / колена и щиколотки; MERGE — склеить швы сетки; DETACH_ARMS_BELOW — ниже этой высоты отделить руку от бока; ARM_BY_NORMAL — [|x| от, до, z до]: полоса у бока, где рука и бок
+## и запястья / колена и щиколотки; ROT_Z — повернуть модель (градусы) лицом к -y; MERGE — склеить швы сетки; DETACH_ARMS_BELOW — ниже этой высоты отделить руку от бока; ARM_BY_NORMAL — [|x| от, до, z до]: полоса у бока, где рука и бок
 ## различаются по направлению поверхности; ARM_SOFT — насколько мягче граница руки у плеча; BY_ISLANDS — руки и ноги отдельными кусками; ARM_BOTTOM — ниже руки нет; PLAIN — тело без текстуры (одним цветом).
 import json
 import sys
@@ -54,6 +54,10 @@ bpy.context.view_layer.objects.active = ob
 ob.parent = None
 bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 v = np.array([x.co[:] for x in ob.data.vertices])
+if CFG.get("ROT_Z"):
+    # Модель смотрит не прямо (картинка-исходник вполоборота): повернуть лицом к -y.
+    t = np.radians(CFG["ROT_Z"])
+    v = v @ np.array([[np.cos(t), -np.sin(t), 0], [np.sin(t), np.cos(t), 0], [0, 0, 1]]).T
 k = 2.4 / np.ptp(v[:, 2])
 c = np.array([(v[:, 0].max() + v[:, 0].min()) / 2, (v[:, 1].max() + v[:, 1].min()) / 2, v[:, 2].min()])
 if abs(k - 1) < 1e-3:

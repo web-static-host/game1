@@ -13,6 +13,8 @@ var _shot_at := -1
 var _list := []
 ## Лицевая сторона квадратного нового вида (снята с модели, ошибка ~2 мм): почти плоская.
 const SQUARE_Z := [0.3285, 0.0195, 0.17324, -0.05925, -0.00787, -0.12696, 0.00163]
+## Лицевая сторона круглого нового вида (снята с модели лучами, ошибка ~3 мм).
+const ROUND_Z := [0.28267, -0.38527, 0.40852, -0.13265, 0.0095, -0.31832, 0.00925]
 const MUTS := [["обычный", {}], ["2 глаза", {"eyes": 2}], ["3 глаза", {"eyes": 3}], ["5 глаз", {"eyes": 5}],
 	["без глаз", {"eyes": 0}], ["полосы", {"pattern": 1}], ["пятна", {"pattern": 2}], ["жабры", {"gills": true}],
 	["волосы", {"hair": true}], ["рог", {"horn": true}], ["усики", {"antennae": true}], ["панцирь", {"shell": true}],
@@ -45,7 +47,7 @@ func _initialize() -> void:
 			n.owner = gen
 		scene.pack(gen)
 		ModelSprites.test_models[shape] = {"scene": scene, "path": "test://" + args[1].get_file(),
-			"z": SQUARE_Z, "tune": ModelSprites.FACE1_FIXED}
+			"z": ROUND_Z if shape == CreatureArt.Shape.ROUND else SQUARE_Z, "tune": ModelSprites.FACE1_FIXED}
 	ModelSprites.detail = 1.5
 	var base := {"color": col, "shape": shape, "eyes": 1, "fingers": 4, "size": 0, "pattern": 0,
 		"hair_color": Genetics.HAIR_COLORS[2]}
