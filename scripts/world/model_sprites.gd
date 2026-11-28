@@ -239,6 +239,15 @@ var _skins := {}
 ## по высоте), eye_dx (сдвиг глаза с бровью вбок сверх shift), brow_dx, brow_w (полуширина брови,
 ## доли радиуса), blush_dx, blush_v (вытянутость румянца), mouth_dx, mouth_hw, mouth_h.
 static var face1_tune := {}
+## Утверждённое лицо нового вида (подогнано по замерам прототипа) — те же ключи, что у face1_tune.
+const FACE1_FIXED := {"er": 0.31, "eye_v": 1.16, "eye_y": 1.75, "shift": 0.08, "eye_dx": 0.08, "brow": 1.74,
+	"brow_dx": -0.055, "brow_w": 0.85, "gap": 0.08, "blush_x": 1.18, "blush_drop": 1.23, "blush_dx": 0.04,
+	"blush_v": 1.2, "mouth_dx": 0.06, "mouth_hw": 0.241, "mouth_h": 0.28, "brow_arch": 0.32, "brow_r": 0.27}
+
+
+## Настройки лица нового вида: из face1_tune (подбор в тестах), иначе утверждённые.
+static func _face1_cfg() -> Dictionary:
+	return face1_tune if not face1_tune.is_empty() else FACE1_FIXED
 
 
 ## Слои гаврика по порядку отрисовки: [ключ листа, чем красить].
@@ -839,7 +848,7 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 ## ресницы; грустный — рот вверх дном без зубов, брови наклонены. -> [части, центры глаз, радиус].
 func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, sad: bool) -> Array:
 	var parts := []
-	var t: Dictionary = face1_tune
+	var t: Dictionary = _face1_cfg()
 	var eye_y: float = t.get("eye_y", FACE1_EYE.y)
 	var sh: float = t.get("shift", 0.0)
 	var off := Vector2(sh + float(t.get("mouth_dx", 0.0)), 0.0)
@@ -849,6 +858,14 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	var pts := []
 	var ev: float = t.get("eye_v", 1.03)
 	var edx: float = t.get("eye_dx", 0.0)
+	# Сдвиг вбок подобран под один глаз: несколько глаз шире — их ставим ближе к середине.
+	if n > 1:
+		edx = -sh * 0.75
+	# Верхний глаз с бровью не выше, чем у одного глаза: раскладка выше середины — опускаем.
+	var up := 0.0
+	for s: Vector2 in lay[0]:
+		up = maxf(up, -s.y + er * (ev + 0.6) - float(t.get("er", FACE1_ER)) * (ev + 0.6))
+	eye_y -= maxf(up, 0.0)
 	var low := eye_y
 	var ic: Color = IRIS[iris] if (IRIS[iris] as Color).a > 0.0 else FACE1_IRIS
 	for s: Vector2 in lay[0]:
@@ -1047,10 +1064,10 @@ func _brow1(model: Node3D, c: Vector2, er: float, sad: bool) -> Array:
 	var rs := PackedFloat32Array()
 	for j in 17:
 		var t := j / 16.0 * 2.0 - 1.0
-		var x := c.x + float(face1_tune.get("brow_dx", 0.0)) + t * er * float(face1_tune.get("brow_w", 0.98))
-		var y := c.y + er * (float(face1_tune.get("brow", 1.45)) - float(face1_tune.get("brow_arch", 0.42)) * t * t) + (t * er * 0.3 if sad else 0.0)
+		var x := c.x + float(_face1_cfg().get("brow_dx", 0.0)) + t * er * float(_face1_cfg().get("brow_w", 0.98))
+		var y := c.y + er * (float(_face1_cfg().get("brow", 1.45)) - float(_face1_cfg().get("brow_arch", 0.42)) * t * t) + (t * er * 0.3 if sad else 0.0)
 		pts.append(Vector3(x, y, face1_z(x, y) + FACE1_LIFT))
-		rs.append(er * (float(face1_tune.get("brow_r", 0.25)) - 0.05 * t * t))
+		rs.append(er * (float(_face1_cfg().get("brow_r", 0.25)) - 0.05 * t * t))
 	var out := [[_copy(model, _tube_mesh(pts, rs, 0.75), Transform3D()), _paint(FACE1_BROW, 0.35), _flat(Color(1, 0, 0))]]
 	for e in [0, pts.size() - 1]:
 		var cap := SphereMesh.new()
