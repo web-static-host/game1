@@ -56,6 +56,8 @@ const FACE1_MOUTH_GAP := 0.06
 const FACE1_MOUTH_HW := 0.215
 const FACE1_MOUTH_H := 0.3
 const FACE1_MOUTH := Color(0.36, 0.02, 0.03)
+## Радиус скругления уголков рта, м.
+const FACE1_MOUTH_ROUND := 0.045
 const FACE1_TOOTH_W := 0.09
 const FACE1_TOOTH_H := 0.12
 const FACE1_TONGUE := Color(0.94, 0.2, 0.18)
@@ -898,11 +900,12 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 		var mid := top - h * 0.5
 		for i in raw.size():
 			raw[i] = Vector2(raw[i].x * 0.8, mid + (mid - raw[i].y) * 0.6 - h * 0.15)
-	# Скруглить уголки: сжать и раздуть обратно со скруглением.
+	# Скруглить уголки: сжать и раздуть обратно со скруглением (радиус уголка — FACE1_MOUTH_ROUND).
 	var mouth := raw
-	var shrunk := Geometry2D.offset_polygon(raw, -0.045 * k)
+	var rr0 := FACE1_MOUTH_ROUND * k
+	var shrunk := _offset(raw, -rr0)
 	if not shrunk.is_empty():
-		var grown := Geometry2D.offset_polygon(shrunk[0], 0.045 * k, Geometry2D.JOIN_ROUND)
+		var grown := _offset(shrunk[0], rr0, Geometry2D.JOIN_ROUND)
 		if not grown.is_empty():
 			mouth = grown[0]
 	var teeth := []
@@ -924,7 +927,7 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 		for i in 40:
 			var a := TAU * i / 40.0
 			tongue.append(Vector2(-0.05 * k + 0.13 * k * cos(a), top - h + 0.05 * k + 0.09 * k * sin(a)))
-	var rim := Geometry2D.offset_polygon(mouth, 0.008 * k, Geometry2D.JOIN_ROUND)
+	var rim := _offset(mouth, 0.008 * k, Geometry2D.JOIN_ROUND)
 	if not rim.is_empty():
 		parts.append([_copy(model, _sticker(rim[0], FACE1_LIFT * 0.5, Callable(), off), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
 	# Внутри — глубина: у верха и краёв темнее, к языку светлее.
@@ -960,6 +963,22 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			blush.append(bc + Vector2.from_angle(TAU * i / 36.0) * FACE1_BLUSH_R)
 		parts.append([_copy(model, _sticker(blush, FACE1_LIFT), Transform3D()), _paint(FACE1_BLUSH, 0.6, 0.9), keep])
 	return [parts, pts, er]
+
+
+## Сдвиг контура на d (м). Geometry2D считает в своих единицах и скругляет дуги с допуском ~0,25
+## единицы — в метрах это грани в полсантиметра и больше (уголки выходили гранёными), поэтому
+## считаем в миллиметрах.
+static func _offset(poly: PackedVector2Array, d: float, join := Geometry2D.JOIN_SQUARE) -> Array[PackedVector2Array]:
+	var big := PackedVector2Array()
+	for q in poly:
+		big.append(q * 1000.0)
+	var out: Array[PackedVector2Array] = []
+	for r in Geometry2D.offset_polygon(big, d * 1000.0, join):
+		var back := PackedVector2Array()
+		for q in r:
+			back.append(q / 1000.0)
+		out.append(back)
+	return out
 
 
 ## Самый крайний глаз с этой стороны (x его центра; 0 — если глаз один посередине).
