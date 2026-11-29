@@ -240,6 +240,7 @@ var _uv_meshes := {}
 var _shaders := {}
 var _flats := {}
 var _skins := {}
+var _face_cache := {}
 ## Для подбора вида (тесты): замена настроек лица нового вида — er, eye_y, shift (сдвиг лица
 ## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop; eye_v (вытянутость глаза
 ## по высоте), eye_dx (сдвиг глаза с бровью вбок сверх shift), brow_dx, brow_w (полуширина брови,
@@ -551,7 +552,11 @@ func _bake(key: String, attempt: int):
 				eye_pts = face[1]
 				eye_r = face[2]
 				if face.size() > 3:
-					parts.append([_dup(body), _blush_mat(face[3], false), _blush_mat(face[3], true)])
+					# Румянец — краской на самом теле (оно здесь и так закрывает лицо чёрным).
+					for pt in parts:
+						if pt[0] == body:
+							pt[1] = _blush_mat(face[3], false)
+							pt[2] = _blush_mat(face[3], true)
 			"pattern", "gills":
 				var eff := int(p[2]) if kind == "pattern" else 3
 				var prm := {"grow": 0.004, "gill": GILLS[shape]}
@@ -814,7 +819,24 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 		var fs := style - 10
 		_cur_z = FACE1_Z if style < 10 else test_models[fs]["z"] if test_models.has(fs) else FACE_Z.get(fs, FACE1_Z)
 		_cur_tune = test_models[fs]["tune"] if style >= 10 and test_models.has(fs) else {}
-		var res := _face1_parts(model, n, iris, closed, female, sad)
+		# Лицо от позы не зависит (детали стоят в осях модели, не на костях): собираем один раз на
+		# лист, дальше — те же сетки в каждой позе (иначе сборка в каждой из 31 позы — секунды).
+		var ck := str([n, iris, closed, female, sad, _cur_z, _face1_cfg()])
+		if not _face_cache.has(ck):
+			var built := _face1_parts(model, n, iris, closed, female, sad)
+			var specs := []
+			for pt in built[0]:
+				var mi: MeshInstance3D = pt[0]
+				specs.append([mi.mesh, mi.transform, pt[1], pt[2]])
+			_face_cache[ck] = [specs, built[1], built[2], built[3]]
+			_cur_z = FACE1_Z
+			_cur_tune = {}
+			return built
+		var c: Array = _face_cache[ck]
+		var parts2 := []
+		for sp in c[0]:
+			parts2.append([_copy(model, sp[0], sp[1]), sp[2], sp[3]])
+		var res := [parts2, c[1], c[2], c[3]]
 		_cur_z = FACE1_Z
 		_cur_tune = {}
 		return res
@@ -1066,7 +1088,7 @@ static func face1_normal(x: float, y: float) -> Vector3:
 	return Vector3(-dx, -dy, 1.0).normalized()
 
 
-## Плоская фигура (x, y) на лицевой стороне: сетка лежит по выпуклости (треугольники мельче 2 см).
+## Плоская фигура (x, y) на лицевой стороне: сетка лежит по выпуклости (треугольники мельче 4 см).
 ## shade — цвет в точке (для перехода цвета; материал — _paint_vc).
 ## off — сдвиг готовой фигуры (цвет shade считается до сдвига).
 static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off := Vector2.ZERO) -> ArrayMesh:
@@ -1081,7 +1103,7 @@ static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(),
 		var a: Vector2 = t[0]
 		var b: Vector2 = t[1]
 		var c: Vector2 = t[2]
-		if maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a))) > 0.02:
+		if maxf(a.distance_to(b), maxf(b.distance_to(c), c.distance_to(a))) > 0.04:
 			var ab := (a + b) * 0.5
 			var bc := (b + c) * 0.5
 			var ca := (c + a) * 0.5
@@ -1139,8 +1161,8 @@ func _paint_flat(c: Color) -> StandardMaterial3D:
 	return _flat(c)
 
 
-## Румянец на теле: копия тела чуть поверх (по нормали), видна только внутри кругов (в осях позы
-## покоя: UV — x, y, UV2.x — z; только лицевая сторона). Мягкий край; для маски — R по кругу.
+## Румянец на теле: материал самого тела в листе лица — вне кругов чёрное (тело закрывает лицо), в
+## кругах (в осях позы покоя: UV — x, y, UV2.x — z; только лицевая сторона) — румянец; маска — R по кругу.
 func _blush_mat(circles: Array, mask: bool) -> ShaderMaterial:
 	var sh: Shader = _shaders.get("blush_shader")
 	if sh == null:
@@ -1157,7 +1179,7 @@ func _blush_mat(circles: Array, mask: bool) -> ShaderMaterial:
 
 
 const BLUSH_SHADER := """shader_type spatial;
-render_mode cull_back;
+render_mode cull_back, unshaded;
 uniform vec4 c1;
 uniform vec4 c2;
 uniform vec3 col : source_color;
@@ -1165,7 +1187,6 @@ uniform bool mask = false;
 varying vec3 rest;
 void vertex() {
 	rest = vec3(UV, UV2.x);
-	VERTEX += NORMAL * 0.004;
 }
 float spot(vec4 c) {
 	if (c.z <= 0.0) {
@@ -1175,18 +1196,9 @@ float spot(vec4 c) {
 	return 1.0 - smoothstep(0.9, 1.0, d);
 }
 void fragment() {
-	float a = max(spot(c1), spot(c2)) * step(0.15, rest.z);
-	if (a < 0.5) {
-		discard;
-	}
-	if (mask) {
-		ALBEDO = vec3(0.0);
-		EMISSION = vec3(1.0, 0.0, 0.0);
-	} else {
-		ALBEDO = col;
-		ROUGHNESS = 0.6;
-		EMISSION = col * 0.9;
-	}
+	// Без света (быстрее): тело здесь — чёрная заслонка, румянец — ровный цвет.
+	float a = step(0.5, max(spot(c1), spot(c2)) * step(0.15, rest.z));
+	ALBEDO = mask ? vec3(a, 0.0, 0.0) : col * a;
 }
 """
 
