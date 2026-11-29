@@ -240,6 +240,12 @@ var _uv_meshes := {}
 var _shaders := {}
 var _flats := {}
 var _skins := {}
+## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
+## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
+const CACHE_DIR := "user://model_sheets"
+const CACHE_VER := "1"
+## Сколько поз снимать за кадр (все сразу — рывок во время игры).
+const SHOTS_PER_FRAME := 8
 var _face_cache := {}
 ## Для подбора вида (тесты): замена настроек лица нового вида — er, eye_y, shift (сдвиг лица
 ## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop; eye_v (вытянутость глаза
@@ -381,7 +387,7 @@ func _start() -> void:
 	for attempt in 3:
 		var ok := true
 		for key in base:
-			var sheet = await _bake(key, attempt)
+			var sheet = await _sheet(key, attempt)
 			if sheet == null:
 				ok = false
 				break
@@ -416,7 +422,7 @@ func _pump() -> void:
 		var key: String = _queue.pop_front()
 		if sheets.has(key) or _failed.has(key):
 			continue
-		var sheet = await _bake(key, 0)
+		var sheet = await _sheet(key, 0)
 		if sheet == null:
 			_failed[key] = true
 			push_warning("ModelSprites: лист %s: %s" % [key, _error])
@@ -424,6 +430,59 @@ func _pump() -> void:
 		sheets[key] = sheet
 		baked.emit()
 	_busy = false
+
+
+## Лист key: с диска, если уже снимали этой версией, иначе снять и сохранить.
+func _sheet(key: String, attempt: int):
+	var cached = _load_cached(key)
+	if cached != null:
+		return cached
+	var sheet = await _bake(key, attempt)
+	if sheet != null:
+		_save_cached(key, sheet)
+	return sheet
+
+
+static func _cache_path(key: String) -> String:
+	var tag := "%s_%s_%s" % [CACHE_VER, str(ProjectSettings.get_setting("application/config/version", "")), str(detail)]
+	return CACHE_DIR.path_join((tag + "_" + key).replace("/", "_").replace(".", "-"))
+
+
+func _load_cached(key: String):
+	var base := _cache_path(key)
+	if not FileAccess.file_exists(base + ".png") or not FileAccess.file_exists(base + ".dat"):
+		return null
+	var img := Image.load_from_file(base + ".png")
+	var f := FileAccess.open(base + ".dat", FileAccess.READ)
+	if img == null or img.is_empty() or f == null:
+		return null
+	var meta = f.get_var()
+	if not meta is Dictionary or not (meta as Dictionary).has("frames"):
+		return null
+	img.generate_mipmaps()
+	return {"tex": ImageTexture.create_from_image(img), "ppm": meta["ppm"], "frames": meta["frames"]}
+
+
+func _save_cached(key: String, sheet: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(CACHE_DIR)
+	var dir := DirAccess.open(CACHE_DIR)
+	# Листы прошлых версий — убрать (место на телефоне).
+	if dir != null:
+		var tag := _cache_path("").get_file()
+		for fn in dir.get_files():
+			if not fn.begins_with(tag):
+				dir.remove(fn)
+	var base := _cache_path(key)
+	var img: Image = (sheet["tex"] as Texture2D).get_image()
+	if img == null or img.is_empty():
+		return
+	img = img.duplicate()
+	img.clear_mipmaps()
+	if img.save_png(base + ".png") != OK:
+		return
+	var f := FileAccess.open(base + ".dat", FileAccess.WRITE)
+	if f != null:
+		f.store_var({"ppm": sheet["ppm"], "frames": sheet["frames"]})
 
 
 ## Снять лист key (см. layers_of): каждая поза — в своём окне; null — не вышло (_error).
@@ -707,16 +766,19 @@ void fragment() {
 	return out
 
 
+## Снять кадры окон — порциями по SHOTS_PER_FRAME (не все окна в одном кадре: иначе рывок).
 func _shots(stages: Array, wait: int) -> Array:
-	for st in stages:
-		(st[0] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	for i in wait:
-		await RenderingServer.frame_post_draw
 	var out := []
-	for st in stages:
-		var vp: SubViewport = st[0]
-		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		out.append(vp.get_texture().get_image())
+	for from in range(0, stages.size(), SHOTS_PER_FRAME):
+		var part := stages.slice(from, from + SHOTS_PER_FRAME)
+		for st in part:
+			(st[0] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		for i in wait:
+			await RenderingServer.frame_post_draw
+		for st in part:
+			var vp: SubViewport = st[0]
+			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			out.append(vp.get_texture().get_image())
 	return out
 
 
