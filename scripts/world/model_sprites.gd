@@ -322,18 +322,21 @@ static func load_progress(all_looks: Array) -> float:
 		return 1.0
 	if not m.is_baked:
 		return 0.0
+	# Ждём только то, без чего гаврика не нарисовать моделью (тело и лицо — хоть похожие, см.
+	# _stand_in); точные листы снимаются дальше, уже в игре, и подменяются по мере готовности.
 	var need := {}
 	for looks: Dictionary in all_looks:
 		for l in layers_of(looks):
-			need[l[0]] = true
+			if not m.sheets.has(l[0]) and not m._failed.has(l[0]):
+				m._want(l[0])
+			if l[0].begins_with("body/") or l[0].begins_with("face/"):
+				need[l[0]] = true
 	if need.is_empty():
 		return 1.0
 	var have := 0
 	for key: String in need:
-		if m.sheets.has(key) or m._failed.has(key):
+		if m._stand_in(key) != "":
 			have += 1
-		else:
-			m._want(key)
 	return float(have) / need.size()
 
 
@@ -343,15 +346,35 @@ static func fits(looks: Dictionary) -> bool:
 	var m := shared
 	if looks.is_empty() or m == null or not m.is_baked:
 		return false
+	# Недостающие листы заказываем; пока их нет — рисуем похожими (_stand_in), а не рисованным
+	# гавриком: тело и лицо есть всегда (сняты первыми), без узора, рога и т. п. — недолго.
 	var ready := true
 	for l in layers_of(looks):
-		if m.sheets.has(l[0]):
-			continue
-		if m._failed.has(l[0]):
-			return false
-		m._want(l[0])
-		ready = false
+		var key: String = l[0]
+		if not m.sheets.has(key) and not m._failed.has(key):
+			m._want(key, true)
+		if (key.begins_with("body/") or key.begins_with("face/")) and m._stand_in(key) == "":
+			ready = false
 	return ready
+
+
+## Лист, которым рисовать слой key: он сам, а пока его нет (или не вышел) — похожий готовый:
+## лицо — то же число глаз без отличий, потом обычное; тело — с 4 пальцами, потом обычное.
+## Для остальных слоёв (узор, рог…) — "" (пока не рисуем).
+func _stand_in(key: String) -> String:
+	if sheets.has(key):
+		return key
+	var p := key.split("/")
+	var tries: Array[String] = []
+	if p[0] == "face" and p.size() == 6:
+		tries = ["face/%s/%s/%s/%s/0" % [p[1], p[2], p[3], p[4]], "face/%s/0/0/%s/0" % [p[1], p[4]],
+			"face/1/0/0/%s/0" % p[4]]
+	elif p[0] == "body" and p.size() == 5:
+		tries = ["body/%s/%s/4/0" % [p[1], p[2]], "body/%s/0/4/0" % p[1]]
+	for t in tries:
+		if sheets.has(t):
+			return t
+	return ""
 
 
 func _ready() -> void:
@@ -406,8 +429,15 @@ func _start() -> void:
 	push_warning("ModelSprites: " + status)
 
 
-func _want(key: String) -> void:
-	if not key in _queue:
+## urgent — гаврик на экране: его листы снимаем в первую очередь.
+func _want(key: String, urgent := false) -> void:
+	if urgent:
+		var i := _queue.find(key)
+		if i > 0:
+			_queue.remove_at(i)
+		if i != 0:
+			_queue.push_front(key)
+	elif not key in _queue:
 		_queue.append(key)
 	if not _busy:
 		_pump.call_deferred()
@@ -1879,10 +1909,11 @@ func draw(ci: CanvasItem, pose: String, at: Vector2, h: float, looks: Dictionary
 	var face_k := 1.0
 	for l in layers_of(looks, sad):
 		var key: String = l[0]
-		if not sheets.has(key):
-			if not _failed.has(key):
-				_want(key)
-			key = key.left(key.length() - 1) + "0"
+		if not sheets.has(key) and not _failed.has(key):
+			_want(key)
+		key = _stand_in(key)
+		if key.is_empty():
+			continue
 		var s: Dictionary = sheets[key]
 		var f := _frame(s, pose)
 		var k := h / HEIGHT / float(s["ppm"])
