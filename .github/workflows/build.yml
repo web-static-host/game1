@@ -23,6 +23,9 @@ jobs:
   android:
     needs: tests
     runs-on: ubuntu-22.04
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('android-pr-{0}', github.run_id) || 'android-release' }}
+      cancel-in-progress: false
     permissions:
       contents: write
     container:
@@ -36,14 +39,28 @@ jobs:
             cp -r /root/.config/godot ~/.config/godot
             cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
           fi
-      # Версия = <основная из project.godot>.<номер сборки>, versionCode = номер сборки.
+      # Номер должен быть выше локально зарезервированного и всех опубликованных версий.
       # Чтобы поднять основную версию, поменяйте config/version в project.godot (например на "0.3.0").
       - name: Номер версии
+        shell: bash
         run: |
+          set -euo pipefail
           BASE=$(grep '^config/version=' project.godot | sed -E 's/.*"([0-9]+\.[0-9]+).*/\1/')
-          VERSION="$BASE.${{ github.run_number }}"
+          LOCAL_CODE=$(sed -n -E 's/^version\/code=([0-9]+)$/\1/p' export_presets.cfg)
+          PUBLISHED_CODE=$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '
+            $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ {
+              n = split($2, parts, ".")
+              if (parts[n] + 0 > max) max = parts[n] + 0
+            }
+            END { print max + 0 }
+          ')
+          VERSION_CODE=$GITHUB_RUN_NUMBER
+          if (( VERSION_CODE <= LOCAL_CODE )); then VERSION_CODE=$((LOCAL_CODE + 1)); fi
+          if (( VERSION_CODE <= PUBLISHED_CODE )); then VERSION_CODE=$((PUBLISHED_CODE + 1)); fi
+          VERSION="$BASE.$VERSION_CODE"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          sed -i -E "s/^version\/code=.*/version\/code=${{ github.run_number }}/" export_presets.cfg
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          sed -i -E "s/^version\/code=.*/version\/code=$VERSION_CODE/" export_presets.cfg
           sed -i -E "s/^version\/name=.*/version\/name=\"$VERSION\"/" export_presets.cfg
           sed -i -E "s/^config\/version=.*/config\/version=\"$VERSION\"/" project.godot
           grep -E '^version/(code|name)=' export_presets.cfg
@@ -75,6 +92,6 @@ jobs:
           files: build/vertikal.apk
           make_latest: true
           body: |
-            Версия ${{ env.VERSION }} (versionCode ${{ github.run_number }}).
+            Версия ${{ env.VERSION }} (versionCode ${{ env.VERSION_CODE }}).
             Отладочная сборка из ветки `${{ github.ref_name }}`, коммит ${{ github.sha }}.
             Скачайте `vertikal.apk` ниже и установите на Android-телефон.

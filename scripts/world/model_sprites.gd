@@ -238,14 +238,20 @@ var _busy := false
 var _error := ""
 var _uv_meshes := {}
 var _shaders := {}
+var _face_shader: Shader
 var _flats := {}
 var _skins := {}
 ## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
 ## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
 const CACHE_DIR := "user://model_sheets"
 const CACHE_VER := "1"
-## Сколько поз снимать за кадр (все сразу — рывок во время игры).
-const SHOTS_PER_FRAME := 8
+## При подготовке дополнительных листов не задерживаем игровые кадры пачкой 3D-окон.
+const SHOTS_DURING_LOAD := 8
+const SHOTS_DURING_PLAY := 1
+const PREPARE_BUDGET_US := 2500
+const FACE_TILE := Vector2i(384, 120)
+var _cache_tasks: Dictionary = {}
+var _cache_prepared := false
 var _face_cache := {}
 ## Для подбора вида (тесты): замена настроек лица нового вида — er, eye_y, shift (сдвиг лица
 ## вбок, м), brow (высота брови, доли радиуса), gap, blush_x, blush_drop; eye_v (вытянутость глаза
@@ -262,12 +268,12 @@ const FACE1_FIXED := {"er": 0.31, "eye_v": 1.16, "eye_y": 1.75, "shift": 0.08, "
 ## сторона как FACE1_Z, "tune": лицо как FACE1_FIXED}}; такая форма — нового вида, лицо своё (стиль 10 + форма).
 static var test_models := {}
 ## Лицевая сторона и лицо, с которыми сейчас строится лицо нового вида.
-static var _cur_z: Array = FACE1_Z
-static var _cur_tune := {}
+var _cur_z: Array = FACE1_Z
+var _cur_tune := {}
 
 
 ## Настройки лица нового вида: из face1_tune (подбор в тестах), иначе утверждённые.
-static func _face1_cfg() -> Dictionary:
+func _face1_cfg() -> Dictionary:
 	if not face1_tune.is_empty():
 		return face1_tune
 	return _cur_tune if not _cur_tune.is_empty() else FACE1_FIXED
@@ -378,6 +384,7 @@ func _stand_in(key: String) -> String:
 
 
 func _ready() -> void:
+	set_process(false)
 	shared = self
 	# Без видеокарты (тесты, сервер) рисовать нечем — гаврики остаются рисованными.
 	if DisplayServer.get_name() == "headless":
@@ -467,10 +474,7 @@ func _sheet(key: String, attempt: int):
 	var cached = _load_cached(key)
 	if cached != null:
 		return cached
-	var sheet = await _bake(key, attempt)
-	if sheet != null:
-		_save_cached(key, sheet)
-	return sheet
+	return await _bake(key, attempt)
 
 
 static func _cache_path(key: String) -> String:
@@ -493,26 +497,49 @@ func _load_cached(key: String):
 	return {"tex": ImageTexture.create_from_image(img), "ppm": meta["ppm"], "frames": meta["frames"]}
 
 
-func _save_cached(key: String, sheet: Dictionary) -> void:
-	DirAccess.make_dir_recursive_absolute(CACHE_DIR)
-	var dir := DirAccess.open(CACHE_DIR)
-	# Листы прошлых версий — убрать (место на телефоне).
-	if dir != null:
-		var tag := _cache_path("").get_file()
-		for fn in dir.get_files():
-			if not fn.begins_with(tag):
-				dir.remove(fn)
+func _save_cached(key: String, img: Image, meta: Dictionary) -> void:
+	if not _cache_prepared:
+		if DirAccess.make_dir_recursive_absolute(CACHE_DIR) != OK:
+			return
+		var dir := DirAccess.open(CACHE_DIR)
+		if dir != null:
+			var tag := _cache_path("").get_file()
+			for fn in dir.get_files():
+				if not fn.begins_with(tag):
+					dir.remove(fn)
+		_cache_prepared = true
 	var base := _cache_path(key)
-	var img: Image = (sheet["tex"] as Texture2D).get_image()
-	if img == null or img.is_empty():
+	if _cache_tasks.has(base):
 		return
-	img = img.duplicate()
+	# Передаём копию исходного изображения, чтобы не считывать текстуру обратно с GPU.
+	var write := _write_cache.bind(ProjectSettings.globalize_path(base), img.duplicate(), meta.duplicate(true))
+	_cache_tasks[base] = WorkerThreadPool.add_task(write)
+	set_process(true)
+
+
+static func _write_cache(base: String, img: Image, meta: Dictionary) -> void:
 	img.clear_mipmaps()
-	if img.save_png(base + ".png") != OK:
+	var staged := base + ".png.tmp"
+	if img.save_png(staged) != OK or DirAccess.rename_absolute(staged, base + ".png") != OK:
+		DirAccess.remove_absolute(staged)
 		return
-	var f := FileAccess.open(base + ".dat", FileAccess.WRITE)
+	staged = base + ".dat.tmp"
+	var f := FileAccess.open(staged, FileAccess.WRITE)
 	if f != null:
-		f.store_var({"ppm": sheet["ppm"], "frames": sheet["frames"]})
+		f.store_var(meta)
+		f.close()
+		if DirAccess.rename_absolute(staged, base + ".dat") != OK:
+			DirAccess.remove_absolute(staged)
+
+
+func _process(_delta: float) -> void:
+	for key in _cache_tasks.keys():
+		var task: int = _cache_tasks[key]
+		if WorkerThreadPool.is_task_completed(task):
+			WorkerThreadPool.wait_for_task_completion(task)
+			_cache_tasks.erase(key)
+	if _cache_tasks.is_empty():
+		set_process(false)
 
 
 ## Снять лист key (см. layers_of): каждая поза — в своём окне; null — не вышло (_error).
@@ -548,7 +575,11 @@ func _bake(key: String, attempt: int):
 	var stages := []
 	var parts := []
 	var frames := {}
+	var prepared_at := Time.get_ticks_usec()
 	for i in names.size():
+		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+			await get_tree().process_frame
+			prepared_at = Time.get_ticks_usec()
 		var pose: Dictionary = POSES[names[i]]
 		var tip_local = null
 		var vp := SubViewport.new()
@@ -636,7 +667,7 @@ func _bake(key: String, attempt: int):
 						var prm := {"grow": FUR_LEN * k, "shell": k}
 						parts.append([_dup(body), _fx(4, false, Color(0.92, 0.92, 0.92), prm), _fx(4, true, Color(1, 1, 0), prm)])
 			"face":
-				var face := _face_parts(model, face_meshes, int(p[1]), int(p[2]), closed, p[3] == "1", p[5] == "1", face_style)
+				var face := await _face_parts(model, face_meshes, int(p[1]), int(p[2]), closed, p[3] == "1", p[5] == "1", face_style)
 				parts.append_array(face[0])
 				eye_pts = face[1]
 				eye_r = face[2]
@@ -707,11 +738,13 @@ func _bake(key: String, attempt: int):
 		var env: Environment = (st[1] as WorldEnvironment).environment
 		env.background_color = Color.BLACK
 		env.ambient_light_energy = 0.0
-	var masks := await _shots(stages, 2 + attempt * 2)
-	for st in stages:
-		(st[0] as Node).queue_free()
+	var masks := await _shots(stages, 2 + attempt * 2, true)
 	var img := Image.create_empty(COLS * cell.x * 2, rows * cell.y, false, Image.FORMAT_RGBA8)
+	prepared_at = Time.get_ticks_usec()
 	for i in names.size():
+		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+			await get_tree().process_frame
+			prepared_at = Time.get_ticks_usec()
 		for half in 2:
 			var src: Image = colors[i] if half == 0 else masks[i]
 			if src == null or src.is_empty():
@@ -736,28 +769,39 @@ func _bake(key: String, attempt: int):
 	if kind == "face":
 		img = await _unpremul(img)
 	img.generate_mipmaps()
-	return {"tex": ImageTexture.create_from_image(img), "ppm": ppm, "frames": frames}
+	var tex := ImageTexture.create_from_image(img)
+	_save_cached(key, img, {"ppm": ppm, "frames": frames})
+	return {"tex": tex, "ppm": ppm, "frames": frames}
 
 
 ## Цвет кадров листа (левая половина), снятый на чёрном, — разделить на силуэт маски (правая
 ## половина, R): на краях частей остаётся их цвет, а не смесь с чёрным. На видеокарте, одним проходом.
 func _unpremul(img: Image) -> Image:
+	var full_size := img.get_size()
+	var area := full_size
+	if is_baked:
+		# Правая половина — маска, её не надо обрабатывать. Лицо собираем по плиткам.
+		area.x /= 2
 	var vp := SubViewport.new()
-	vp.size = img.get_size()
+	vp.size = area.min(FACE_TILE) if is_baked else area
 	vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
 	var rect := ColorRect.new()
-	rect.size = Vector2(img.get_size())
+	rect.size = Vector2(vp.size)
 	var mat := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = """shader_type canvas_item;
+	if _face_shader == null:
+		_face_shader = Shader.new()
+		_face_shader.code = """shader_type canvas_item;
 uniform sampler2D src : filter_nearest;
 uniform vec2 px = vec2(0.001);
+uniform vec2 tile_offset = vec2(0.0);
+uniform vec2 tile_scale = vec2(1.0);
 void fragment() {
-	vec4 c = texture(src, UV);
-	if (UV.x < 0.5) {
-		float a = texture(src, UV + vec2(0.5, 0.0)).r;
+	vec2 uv = tile_offset + UV * tile_scale;
+	vec4 c = texture(src, uv);
+	if (uv.x < 0.5) {
+		float a = texture(src, uv + vec2(0.5, 0.0)).r;
 		if (a > 0.03) {
 			c.rgb = min(c.rgb / a, vec3(1.0));
 		} else {
@@ -768,10 +812,10 @@ void fragment() {
 			for (int y = -3; y <= 3; y++) {
 				for (int x = -3; x <= 3; x++) {
 					vec2 o = vec2(float(x), float(y)) * px;
-					float b = texture(src, UV + o + vec2(0.5, 0.0)).r / (1.0 + 0.15 * float(x * x + y * y));
+					float b = texture(src, uv + o + vec2(0.5, 0.0)).r / (1.0 + 0.15 * float(x * x + y * y));
 					if (b > best && b > 0.03) {
 						best = b;
-						col = min(texture(src, UV + o).rgb / texture(src, UV + o + vec2(0.5, 0.0)).r, vec3(1.0));
+						col = min(texture(src, uv + o).rgb / texture(src, uv + o + vec2(0.5, 0.0)).r, vec3(1.0));
 					}
 				}
 			}
@@ -781,34 +825,47 @@ void fragment() {
 	COLOR = vec4(c.rgb, 1.0);
 }
 """
-	mat.shader = sh
+	mat.shader = _face_shader
 	mat.set_shader_parameter("src", ImageTexture.create_from_image(img))
-	mat.set_shader_parameter("px", Vector2.ONE / Vector2(img.get_size()))
+	var px := Vector2.ONE / Vector2(full_size)
+	mat.set_shader_parameter("px", px)
+	mat.set_shader_parameter("tile_scale", Vector2(vp.size) * px)
 	rect.material = mat
 	vp.add_child(rect)
-	for i in 3:
-		await RenderingServer.frame_post_draw
-	var out := vp.get_texture().get_image()
+	var out: Image = img.duplicate() if is_baked else img
+	for y in range(0, area.y, vp.size.y):
+		for x in range(0, area.x, vp.size.x):
+			var corner := Vector2i(x, y)
+			mat.set_shader_parameter("tile_offset", Vector2(corner) * px)
+			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			await RenderingServer.frame_post_draw
+			var tile := vp.get_texture().get_image()
+			if tile == null or tile.is_empty():
+				vp.queue_free()
+				return img
+			tile.convert(Image.FORMAT_RGBA8)
+			out.blit_rect(tile, Rect2i(Vector2i.ZERO, vp.size.min(area - corner)), corner)
 	vp.queue_free()
-	if out == null or out.is_empty():
-		return img
-	out.convert(Image.FORMAT_RGBA8)
 	return out
 
 
-## Снять кадры окон — порциями по SHOTS_PER_FRAME (не все окна в одном кадре: иначе рывок).
-func _shots(stages: Array, wait: int) -> Array:
+## Снять кадры окон порциями. Повторная попытка может дать драйверу больше кадров.
+func _shots(stages: Array, wait: int, release := false) -> Array:
 	var out := []
-	for from in range(0, stages.size(), SHOTS_PER_FRAME):
-		var part := stages.slice(from, from + SHOTS_PER_FRAME)
+	var batch := SHOTS_DURING_PLAY if is_baked else SHOTS_DURING_LOAD
+	var once := is_baked and wait == 2
+	for from in range(0, stages.size(), batch):
+		var part := stages.slice(from, from + batch)
 		for st in part:
-			(st[0] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ALWAYS
-		for i in wait:
+			(st[0] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE if once else SubViewport.UPDATE_ALWAYS
+		for i in (1 if once else wait):
 			await RenderingServer.frame_post_draw
 		for st in part:
 			var vp: SubViewport = st[0]
 			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 			out.append(vp.get_texture().get_image())
+			if release:
+				vp.queue_free()
 	return out
 
 
@@ -915,7 +972,7 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 		# лист, дальше — те же сетки в каждой позе (иначе сборка в каждой из 31 позы — секунды).
 		var ck := str([n, iris, closed, female, sad, _cur_z, _face1_cfg()])
 		if not _face_cache.has(ck):
-			var built := _face1_parts(model, n, iris, closed, female, sad)
+			var built := await _face1_parts(model, n, iris, closed, female, sad)
 			var specs := []
 			for pt in built[0]:
 				var mi: MeshInstance3D = pt[0]
@@ -1046,7 +1103,7 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			hole.append(c + d * Vector2(er * 0.92, er * (ev - 0.08)))
 		for poly in Geometry2D.clip_polygons(ring, hole):
 			if not Geometry2D.is_polygon_clockwise(poly):
-				parts.append([_copy(model, _sticker(poly, FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.62, 0.62, 0.62)), _flat(Color(1, 1, 0))])
+				parts.append([_copy(model, await _sticker(poly, FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.62, 0.62, 0.62)), _flat(Color(1, 1, 0))])
 		parts.append_array(_brow1(model, c, er, sad))
 	if female and not closed:
 		for p: Vector3 in pts:
@@ -1105,17 +1162,17 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			tongue.append(Vector2(-0.05 * k + 0.13 * k * cos(a), top - h + 0.05 * k + 0.09 * k * sin(a)))
 	var rim := _offset(mouth, 0.008 * k, Geometry2D.JOIN_ROUND)
 	if not rim.is_empty():
-		parts.append([_copy(model, _sticker(rim[0], FACE1_LIFT * 0.5, Callable(), off), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
+		parts.append([_copy(model, await _sticker(rim[0], FACE1_LIFT * 0.5, Callable(), off), Transform3D()), _paint(Color(0.82, 0.82, 0.82)), _flat(Color(1, 1, 0))])
 	# Внутри — глубина: у верха и краёв темнее, к языку светлее.
 	# Цвета рта — свои, без света листа (он их сереет; у прототипа они почти ровные).
 	var mc := Vector2(-0.02 * k, top - h * 0.75)
-	parts.append([_copy(model, _sticker(mouth, FACE1_LIFT + 0.002, func(q: Vector2) -> Color:
+	parts.append([_copy(model, await _sticker(mouth, FACE1_LIFT + 0.002, func(q: Vector2) -> Color:
 		var d := clampf(((q - mc) * Vector2(1.0 / hw, 1.0 / (h * 0.9))).length(), 0.0, 1.0)
 		return FACE1_MOUTH.lerp(FACE1_MOUTH.darkened(0.45), d), off), Transform3D()), _paint_vc(0.6, true), keep])
 	if not tongue.is_empty():
 		var ty := top - h + 0.05 * k
 		for poly in Geometry2D.intersect_polygons(tongue, mouth):
-			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.004, func(q: Vector2) -> Color:
+			parts.append([_copy(model, await _sticker(poly, FACE1_LIFT + 0.004, func(q: Vector2) -> Color:
 				return FACE1_TONGUE.lerp(FACE1_TONGUE.darkened(0.25), clampf((ty + 0.09 * k - q.y) / (0.15 * k), 0.0, 1.0)), off),
 				Transform3D()), _paint_vc(0.3, true), keep])
 		# Блик на языке.
@@ -1124,9 +1181,9 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			var a := TAU * i / 24.0
 			shine.append(Vector2(-0.075 * k + 0.035 * k * cos(a), top - h + 0.1 * k + 0.016 * k * sin(a)))
 		for poly in Geometry2D.intersect_polygons(shine, mouth):
-			parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.005, Callable(), off), Transform3D()), _paint_flat(FACE1_TONGUE.lightened(0.45)), keep])
+			parts.append([_copy(model, await _sticker(poly, FACE1_LIFT + 0.005, Callable(), off), Transform3D()), _paint_flat(FACE1_TONGUE.lightened(0.45)), keep])
 	for poly in teeth:
-		parts.append([_copy(model, _sticker(poly, FACE1_LIFT + 0.006, func(q: Vector2) -> Color:
+		parts.append([_copy(model, await _sticker(poly, FACE1_LIFT + 0.006, func(q: Vector2) -> Color:
 			return FACE1_TOOTH.darkened(0.16).lerp(FACE1_TOOTH, clampf((top - q.y) / (FACE1_TOOTH_H * k), 0.0, 1.0)), off),
 			Transform3D()), _paint_vc(0.3, true), keep])
 	var eye_c := Vector2(0.0, low) if n > 0 else Vector2(0.0, top + 0.12)
@@ -1167,13 +1224,13 @@ static func _side_eye_x(spots: Array, sx: float) -> float:
 
 
 ## Глубина лицевой стороны нового тела в точке (x, y) и её нормаль (оси модели).
-static func face1_z(x: float, y: float) -> float:
+func face1_z(x: float, y: float) -> float:
 	var c: Array = _cur_z
 	var x2 := x * x
 	return c[0] + c[1] * x2 + c[2] * y + c[3] * y * y + c[4] * x2 * y + c[5] * x2 * x2 + c[6] * y * y * y
 
 
-static func face1_normal(x: float, y: float) -> Vector3:
+func face1_normal(x: float, y: float) -> Vector3:
 	var e := 0.005
 	var dx := (face1_z(x + e, y) - face1_z(x - e, y)) / (2.0 * e)
 	var dy := (face1_z(x, y + e) - face1_z(x, y - e)) / (2.0 * e)
@@ -1183,14 +1240,21 @@ static func face1_normal(x: float, y: float) -> Vector3:
 ## Плоская фигура (x, y) на лицевой стороне: сетка лежит по выпуклости (треугольники мельче 4 см).
 ## shade — цвет в точке (для перехода цвета; материал — _paint_vc).
 ## off — сдвиг готовой фигуры (цвет shade считается до сдвига).
-static func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off := Vector2.ZERO) -> ArrayMesh:
+func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off := Vector2.ZERO) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var idx := Geometry2D.triangulate_polygon(poly)
 	var stack := []
 	for i in range(0, idx.size(), 3):
 		stack.append([poly[idx[i]], poly[idx[i + 1]], poly[idx[i + 2]]])
+	# Изгиб сетки дорогой даже для одной позы: разбиваем и саму сборку сетки.
+	var prepared_at := Time.get_ticks_usec()
+	var triangles := 0
 	while not stack.is_empty():
+		if is_baked and triangles % 64 == 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+			await get_tree().process_frame
+			prepared_at = Time.get_ticks_usec()
+		triangles += 1
 		var t: Array = stack.pop_back()
 		var a: Vector2 = t[0]
 		var b: Vector2 = t[1]
@@ -1811,6 +1875,9 @@ static func rotate_bone(skel: Skeleton3D, bone: String, axis: Vector3, deg: floa
 
 
 func _exit_tree() -> void:
+	for task: int in _cache_tasks.values():
+		WorkerThreadPool.wait_for_task_completion(task)
+	_cache_tasks.clear()
 	if shared == self:
 		shared = null
 

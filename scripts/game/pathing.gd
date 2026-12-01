@@ -495,16 +495,18 @@ const COST_CLIMB := 11
 const COST_RIDE := 2
 
 
-func timed_path(start: Vector2i, goal: Vector2i, lift: Dictionary, limit := 8000) -> Array[Vector2i]:
+func timed_path(start: Vector2i, goal: Vector2i, lift: Dictionary, limit := 8000, best_cost := 2147483647) -> Array[Vector2i]:
 	sync()
 	var none: Array[Vector2i] = []
 	if not node(start) or not node(goal):
 		return none
+	var has_portals := not portals.is_empty()
 	var parents := {start: start}
 	var g_cost := {start: 0}
-	var heap: Array = [[_h(start, Rect2i(goal, Vector2i.ONE)) * COST_RIDE, start]]
+	var heap: Array = [[_timed_estimate(start, goal, has_portals), start]]
 	var closed := {}
-	var box := Rect2i(goal, Vector2i.ONE)
+	# Телепорт может перенести далеко за один шаг: оценкой нельзя отбрасывать такие пути.
+	var bound := best_cost if not has_portals else 2147483647
 	while not heap.is_empty() and closed.size() < limit:
 		var c: Vector2i = _heap_pop(heap)[1]
 		if closed.has(c):
@@ -512,19 +514,34 @@ func timed_path(start: Vector2i, goal: Vector2i, lift: Dictionary, limit := 8000
 		closed[c] = true
 		if c == goal:
 			return path_to(parents, c)
-		for n in neighbors(c):
+		var base: int = g_cost[c]
+		var next = _nbr_memo.get(c)
+		if next == null:
+			next = neighbors(c)
+		for n: Vector2i in next:
 			if closed.has(n):
 				continue
 			var step := COST_WALK
 			if n.x == c.x:
 				step = COST_RIDE if lift.has(c) and lift.has(n) else COST_CLIMB
-			var d: int = g_cost[c] + step
+			var d := base + step
 			if g_cost.has(n) and g_cost[n] <= d:
+				continue
+			var estimate := d + _timed_estimate(n, goal, has_portals)
+			if estimate > bound:
 				continue
 			g_cost[n] = d
 			parents[n] = c
-			_heap_push(heap, [d + _h(n, box) * COST_RIDE, n])
+			_heap_push(heap, [estimate, n])
 	return none
+
+
+static func _timed_estimate(c: Vector2i, goal: Vector2i, has_portals: bool) -> int:
+	var dx := absi(goal.x - c.x)
+	var dy := absi(goal.y - c.y)
+	var distance := (dx + dy) * COST_RIDE
+	# Даже прыжок через щель продвигает максимум на две клетки по горизонтали за COST_WALK.
+	return distance if has_portals else maxi(distance, dx * (COST_WALK / 2))
 
 
 static func _h(c: Vector2i, box: Rect2i) -> int:

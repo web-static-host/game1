@@ -2868,7 +2868,16 @@ func _lift_route(start: Vector2i, goal: Vector2i, path: Array[Vector2i]) -> Arra
 			lift[c] = true
 	if lift.is_empty():
 		return path
-	var fast := pathing.timed_path(start, goal, lift)
+	# Уже есть путь до цели: A* может отсечь варианты, которые заведомо медленнее него.
+	var cost := 0
+	prev = start
+	for c in path:
+		if c.x != prev.x:
+			cost += Pathing.COST_WALK
+		else:
+			cost += Pathing.COST_RIDE if lift.has(c) and lift.has(prev) else Pathing.COST_CLIMB
+		prev = c
+	var fast := pathing.timed_path(start, goal, lift, 8000, cost)
 	return fast if not fast.is_empty() else path
 
 
@@ -7727,18 +7736,6 @@ func _try_dig(u: Unit, p: Project, parents: Dictionary, dist: Dictionary) -> boo
 			best_d = spot[1]
 			best_cell = c
 			best_stand = spot[0]
-	# К начатому срезу не подойти (например, над головой порода, а сверху не прокопано) —
-	# копаем доступную клетку соседнего среза, иначе стройка встанет навсегда.
-	if best_cell == null and _dig_deadlock(now):
-		for c in remaining_dig(p):
-			if reserved.has(c) or now.has(c) or _under_drill(c, drills):
-				continue
-			any_free = true
-			var spot := _work_spot(c, dist)
-			if spot[0] != null and spot[1] < best_d:
-				best_d = spot[1]
-				best_cell = c
-				best_stand = spot[0]
 	# Начатый забой — с другой стороны, отсюда к нему не подойти (там некому работать: замёрзли,
 	# погибли): копаем навстречу со своей стороны, иначе ход не сойдётся. Только когда забой
 	# есть: пустой — значит, выкопанное ждёт крепь, и копать дальше без неё нельзя (раньше
@@ -7823,20 +7820,6 @@ func _try_dig(u: Unit, p: Project, parents: Dictionary, dist: Dictionary) -> boo
 		return false
 	_start(u, Unit.Task.DIG, best_cell, best_stand, p.id, parents)
 	_mark_takeover(u, helper)
-	return true
-
-
-## Тупик: начатый срез не докопать — к его клеткам не подойти никому (и их никто не копает).
-func _dig_deadlock(now: Array[Vector2i]) -> bool:
-	if now.is_empty():
-		return false
-	for c in now:
-		if reserved.has(c):
-			return false
-	_refresh_reach()
-	for c in now:
-		if _work_spot(c, _reach_map)[0] != null:
-			return false
 	return true
 
 
