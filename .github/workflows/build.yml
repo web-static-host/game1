@@ -39,6 +39,20 @@ jobs:
             cp -r /root/.config/godot ~/.config/godot
             cp -r /root/.local/share/godot/export_templates/${GODOT_VERSION}.stable ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
           fi
+      - name: Последний номер APK в тегах
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const tags = await github.paginate(github.rest.repos.listTags, {
+              ...context.repo,
+              per_page: 100
+            }, page => page.data.map(tag => tag.name));
+            let latest = 0;
+            for (const tag of tags) {
+              const version = /^v\d+\.\d+\.(\d+)$/.exec(tag);
+              if (version) latest = Math.max(latest, Number(version[1]));
+            }
+            core.exportVariable('PUBLISHED_CODE', latest);
       # Номер должен быть выше локально зарезервированного и всех опубликованных версий.
       # Чтобы поднять основную версию, поменяйте config/version в project.godot (например на "0.3.0").
       - name: Номер версии
@@ -47,13 +61,6 @@ jobs:
           set -euo pipefail
           BASE=$(grep '^config/version=' project.godot | sed -E 's/.*"([0-9]+\.[0-9]+).*/\1/')
           LOCAL_CODE=$(sed -n -E 's/^version\/code=([0-9]+)$/\1/p' export_presets.cfg)
-          PUBLISHED_CODE=$(git ls-remote --tags --refs origin 'refs/tags/v*' | awk '
-            $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ {
-              n = split($2, parts, ".")
-              if (parts[n] + 0 > max) max = parts[n] + 0
-            }
-            END { print max + 0 }
-          ')
           VERSION_CODE=$GITHUB_RUN_NUMBER
           if (( VERSION_CODE <= LOCAL_CODE )); then VERSION_CODE=$((LOCAL_CODE + 1)); fi
           if (( VERSION_CODE <= PUBLISHED_CODE )); then VERSION_CODE=$((PUBLISHED_CODE + 1)); fi
