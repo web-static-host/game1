@@ -90,6 +90,22 @@ class CreatureSprite:
 	var cache := {}
 	var _drawn := {}
 	var _shown: Node2D
+	var _walk_x := 0.0
+	var _walk_face := 0.0
+	var _walk_phase := 0.0
+
+	func walk_frame(x: float, face: float, stride: float) -> int:
+		var travel := (x - _walk_x) * face
+		if face != _walk_face or travel > TILE * 4.0:
+			_walk_phase = 0.0
+		else:
+			_walk_phase = fposmod(_walk_phase + maxf(0.0, travel) / stride, 1.0)
+		_walk_x = x
+		_walk_face = face
+		return roundi(_walk_phase * ModelSprites.WALK_FRAMES) % ModelSprites.WALK_FRAMES
+
+	func stop_walk() -> void:
+		_walk_face = 0.0
 
 	func set_pose(p: String) -> void:
 		if p == pose:
@@ -134,7 +150,7 @@ class CreatureSprite:
 		if not cache.has(p):
 			var g := looks.duplicate()
 			var key := ModelSprites.base_pose(p)
-			g["pose"] = POSES.get(key, {})
+			g["pose"] = UnitLayer._paint_pose(key)
 			g["mood"] = -0.6 if p.ends_with("|sad") else 1.0
 			cache[p] = CreatureArt.record(BODY_W, g)
 		(cache[p] as DrawRecorder).replay(n)
@@ -343,10 +359,17 @@ func _place(u: Unit, node: CreatureSprite) -> void:
 	var to_spot := float(_spread_face.get(u.id, 0.0)) != 0.0
 	if to_spot:
 		# Идёт к своему месту в комнате.
-		pose = "walk%d" % (int(u.anim * 8.0) % 4)
+		pose = "walk"
 	if u.lift_id != 0:
 		# Ждёт кабину или едет — стоит, а не шагает на месте.
 		pose = "blink" if fmod(u.anim + u.id * 0.37, 4.0) < 0.15 else "idle"
+	if pose == "walk" or pose == "carry":
+		var stride := 4.0 * ModelSprites.WALK_SCREEN_REACH * CreatureArt.height_of(BODY_W, node.looks) * sc / ModelSprites.HEIGHT
+		# Считаем пройденные пиксели в координатах мира: сдвиг камеры не делает шаг.
+		var x := u.pos.x * TILE + float(_spread.get(u.id, 0.0))
+		pose += str(node.walk_frame(x, face, stride))
+	else:
+		node.stop_walk()
 	var sad := u.satiety < 25.0 or u.energy < 15.0 or u.health < 40.0
 	var tool: String = TOOLS.get(u.task, "") if u.state == Unit.State.WORK and not to_spot else ""
 	var craft := _craft_look(u)
@@ -355,11 +378,6 @@ func _place(u: Unit, node: CreatureSprite) -> void:
 	node.set_pose(pose + ("@" + tool if not tool.is_empty() else "") + ("|sad" if sad else ""))
 	node.rotation = 0.0
 	node.position = foot
-	var bob := 0.0
-	if pose.begins_with("walk") or pose.begins_with("carry"):
-		bob = -absf(sin(u.anim * 9.0)) * 2.0
-	if to_spot:
-		bob = -absf(sin(Time.get_ticks_msec() * 0.009)) * 2.0
 	if pose == "sleep":
 		var bed := bed_rect(u)
 		if bed.size.x > 0.0:
@@ -371,8 +389,21 @@ func _place(u: Unit, node: CreatureSprite) -> void:
 		var h := CreatureArt.height_of(BODY_W, node.looks) * sc
 		node.rotation = -PI * 0.5 * u.facing
 		node.position = foot + Vector2(u.facing * h * 0.5, -BODY_W * 0.3 * sc)
-	node.position.y += bob
 	node.scale = Vector2(sc * face, sc)
+
+
+static func _paint_pose(key: String) -> Dictionary:
+	var gait: Dictionary = ModelSprites.POSES.get(key, {})
+	if not gait.has("gait"):
+		return POSES.get(key, {})
+	var phase: float = gait["gait"]
+	var left := ModelSprites.walk_foot(phase + 0.5)
+	var right := ModelSprites.walk_foot(phase)
+	var swing := cos(TAU * phase) * 0.08
+	return {
+		"feet": [left * Vector2(0.12, -0.07), right * Vector2(0.12, -0.07)],
+		"arms": POSES["carry0"]["arms"] if key.begins_with("carry") else [Vector2(swing, 0.0), Vector2(swing, 0.0)],
+	}
 
 
 ## Инструмент и движение мастера по его мастерской ([] — как у строителя).
@@ -406,13 +437,13 @@ func _pose(u: Unit) -> String:
 			var climbing := false
 			if u.path_i < u.path.size():
 				var next: Vector2i = u.path[u.path_i]
-				var prev: Vector2i = u.path[u.path_i - 1] if u.path_i > 0 else Vector2i(roundi(u.pos.x), roundi(u.pos.y))
-				climbing = next.x == prev.x and next.y != prev.y and absf(u.pos.x - next.x) < 0.05
+				climbing = (absf(u.pos.x - next.x) < 0.05 and absf(u.pos.y - next.y) > 0.01
+					and (u.path_i == 0 or next.x == u.path[u.path_i - 1].x))
 			if climbing:
 				return "climb%d" % (frame % 2)
 			if u.task == Unit.Task.HAUL and u.haul_stage == 1 and u.carry_amount > 0:
-				return "carry%d" % frame
-			return "walk%d" % frame
+				return "carry"
+			return "walk"
 		Unit.State.WORK:
 			match u.task:
 				Unit.Task.SLEEP:

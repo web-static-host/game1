@@ -81,6 +81,10 @@ const BODY_PPM := 40.0
 const HEIGHT := 2.4
 ## Модель смотрит немного вбок — в сторону движения (зеркалим для другой стороны).
 const YAW := 28.0
+const WALK_FRAMES := 8
+const WALK_AXIS := Vector3(0.55, 0.0, 0.835)
+const WALK_REACH := 0.30
+const WALK_SCREEN_REACH := WALK_REACH * (0.55 * cos(deg_to_rad(YAW)) + 0.835 * sin(deg_to_rad(YAW)))
 ## Клеток листа в ряду.
 const COLS := 6
 ## Глаз в позе покоя (центр белка, м, в осях модели) и его радиус; в рисованном гаврике радиус
@@ -132,14 +136,8 @@ const FUR_LEN := 0.11
 ## x — вправо, y — вверх, z — к зрителю) или [кость, ось, градусы]. Сначала родитель.
 ## Плечи (±0.92, 2.08), бёдра (±0.26, 0.7); плечо 0.71, предплечье 0.56, бедро и голень по 0.27.
 ## bones — список таких групп. closed — глаза закрыты.
-const STEP_R := [["Thigh.R", "to", Vector3(0.28, 0.46, 0.16)], ["Shin.R", "to", Vector3(0.28, 0.22, 0.3)],
-	["Thigh.L", "to", Vector3(-0.26, 0.44, -0.08)], ["Shin.L", "to", Vector3(-0.26, 0.19, -0.2)]]
-const STEP_L := [["Thigh.L", "to", Vector3(-0.28, 0.46, 0.16)], ["Shin.L", "to", Vector3(-0.28, 0.22, 0.3)],
-	["Thigh.R", "to", Vector3(0.26, 0.44, -0.08)], ["Shin.R", "to", Vector3(0.26, 0.19, -0.2)]]
 const PASS_R := [["Thigh.R", "to", Vector3(0.27, 0.45, 0.08)], ["Shin.R", "to", Vector3(0.27, 0.25, 0.0)]]
 const PASS_L := [["Thigh.L", "to", Vector3(-0.27, 0.45, 0.08)], ["Shin.L", "to", Vector3(-0.27, 0.25, 0.0)]]
-const SWING_R := [["UpperArm.R", "to", Vector3(1.3, 1.6, -0.35)], ["UpperArm.L", "to", Vector3(-1.3, 1.6, 0.35)]]
-const SWING_L := [["UpperArm.L", "to", Vector3(-1.3, 1.6, -0.35)], ["UpperArm.R", "to", Vector3(1.3, 1.6, 0.35)]]
 const LIFT := [["UpperArm.R", "to", Vector3(1.05, 2.72, 0.1)], ["Forearm.R", "to", Vector3(0.5, 3.12, 0.15)],
 	["UpperArm.L", "to", Vector3(-1.05, 2.72, 0.1)], ["Forearm.L", "to", Vector3(-0.5, 3.12, 0.15)]]
 const HAMMER_UP := [["UpperArm.R", "to", Vector3(1.25, 2.68, 0.2)], ["Forearm.R", "to", Vector3(1.1, 3.22, 0.35)]]
@@ -148,10 +146,14 @@ const HAMMER_DOWN := [["UpperArm.R", "to", Vector3(1.35, 1.6, 0.3)], ["Forearm.R
 const POSES := {
 	"idle": {},
 	"blink": {"closed": true},
-	"walk0": {"bones": [STEP_R, SWING_R]},
-	"walk1": {"bones": [PASS_L]},
-	"walk2": {"bones": [STEP_L, SWING_L]},
-	"walk3": {"bones": [PASS_R]},
+	"walk0": {"gait": 0.0},
+	"walk1": {"gait": 0.125},
+	"walk2": {"gait": 0.25},
+	"walk3": {"gait": 0.375},
+	"walk4": {"gait": 0.5},
+	"walk5": {"gait": 0.625},
+	"walk6": {"gait": 0.75},
+	"walk7": {"gait": 0.875},
 	"work0": {"bones": [HAMMER_UP]},
 	"work1": {"bones": [HAMMER_MID]},
 	"work2": {"bones": [HAMMER_DOWN]},
@@ -160,10 +162,14 @@ const POSES := {
 		["UpperArm.L", "to", Vector3(-1.1, 2.5, 0.15)], ["Forearm.L", "to", Vector3(-0.9, 3.0, 0.2)]], PASS_R]},
 	"climb1": {"bones": [[["UpperArm.L", "to", Vector3(-1.0, 2.76, 0.15)], ["Forearm.L", "to", Vector3(-0.8, 3.3, 0.2)],
 		["UpperArm.R", "to", Vector3(1.1, 2.5, 0.15)], ["Forearm.R", "to", Vector3(0.9, 3.0, 0.2)]], PASS_L]},
-	"carry0": {"bones": [LIFT, STEP_R]},
-	"carry1": {"bones": [LIFT, PASS_L]},
-	"carry2": {"bones": [LIFT, STEP_L]},
-	"carry3": {"bones": [LIFT, PASS_R]},
+	"carry0": {"gait": 0.0, "bones": [LIFT]},
+	"carry1": {"gait": 0.125, "bones": [LIFT]},
+	"carry2": {"gait": 0.25, "bones": [LIFT]},
+	"carry3": {"gait": 0.375, "bones": [LIFT]},
+	"carry4": {"gait": 0.5, "bones": [LIFT]},
+	"carry5": {"gait": 0.625, "bones": [LIFT]},
+	"carry6": {"gait": 0.75, "bones": [LIFT]},
+	"carry7": {"gait": 0.875, "bones": [LIFT]},
 	"eat": {"bones": [[["UpperArm.R", "to", Vector3(0.7, 1.5, 0.6)], ["Forearm.R", "to", Vector3(0.2, 1.3, 0.8)]]]},
 	"fish": {"bones": [[["UpperArm.R", "to", Vector3(1.4, 1.72, 0.4)], ["Forearm.R", "to", Vector3(1.9, 1.85, 0.6)]]]},
 	"swim": {"bones": [[["UpperArm.R", "to", Vector3(1.55, 2.25, 0.2)], ["Forearm.R", "to", Vector3(2.0, 2.5, 0.3)],
@@ -244,7 +250,7 @@ var _skins := {}
 ## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
 ## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
 const CACHE_DIR := "user://model_sheets"
-const CACHE_VER := "1"
+const CACHE_VER := "2"
 ## При подготовке дополнительных листов не задерживаем игровые кадры пачкой 3D-окон.
 const SHOTS_DURING_LOAD := 8
 const SHOTS_DURING_PLAY := 1
@@ -637,6 +643,10 @@ func _bake(key: String, attempt: int):
 		if ref != null:
 			ref.reset_bone_poses()
 		pose_skeleton(skel, pose.get("bones", []), ref)
+		var lower := 0.0
+		if pose.has("gait"):
+			lower = pose_walk(skel, pose["gait"], String(names[i]).begins_with("carry"))
+			model.position.y -= lower
 		if kind == "body" or kind == "tool":
 			# Длинные руки — после позы: суставы повёрнуты как у обычных, руки просто длиннее.
 			_rig_arms(skel, p[2 if kind == "body" else 3] == "1")
@@ -714,7 +724,7 @@ func _bake(key: String, attempt: int):
 					parts.append([_copy(model, t[0], place * (t[1] as Transform3D)), t[2], kept])
 				if p[1] == "rod":
 					tip_local = place * ROD_TIP
-		var foot := cam.unproject_position(model.global_position) / ss
+		var foot := cam.unproject_position(model.global_position + Vector3.UP * lower) / ss
 		var hand := cam.unproject_position(skel.to_global(skel.get_bone_global_pose(skel.find_bone("Hand.R")).origin)) / ss
 		var eyes: Array[Vector2] = []
 		for e: Vector3 in eye_pts:
@@ -1843,6 +1853,51 @@ static func pose_skeleton(skel: Skeleton3D, groups: Array, ref: Skeleton3D = nul
 					rotate_bone(ref, b[0], b[1], b[2])
 				rotate_bone(skel, b[0], b[1], b[2])
 	skel.force_update_all_bone_transforms()
+
+
+## Первая половина цикла — опора: ступня равномерно идёт назад относительно тела.
+## Вторая — перенос по дуге. Другая ступня отстаёт на полцикла.
+static func walk_foot(phase: float) -> Vector2:
+	var t := fposmod(phase, 1.0) * 2.0
+	if t <= 1.0:
+		return Vector2(1.0 - 2.0 * t, 0.0)
+	t -= 1.0
+	return Vector2(2.0 * smoothstep(0.0, 1.0, t) - 1.0, sin(PI * t))
+
+
+## Опускаем корпус в момент контакта. Длины и положение суставов берём из каждой модели.
+static func pose_walk(skel: Skeleton3D, phase: float, carrying: bool) -> float:
+	var lower := 0.11 + 0.09 * cos(TAU * phase * 2.0)
+	_plant_foot(skel, ".R", walk_foot(phase), lower)
+	_plant_foot(skel, ".L", walk_foot(phase + 0.5), lower)
+	if not carrying:
+		var swing := cos(TAU * phase) * 17.0
+		rotate_bone(skel, "UpperArm.R", Vector3.RIGHT, swing)
+		rotate_bone(skel, "UpperArm.L", Vector3.RIGHT, -swing)
+	skel.force_update_all_bone_transforms()
+	return lower
+
+
+static func _plant_foot(skel: Skeleton3D, side: String, step: Vector2, lower: float) -> void:
+	var thigh := "Thigh" + side
+	var shin := "Shin" + side
+	var ankle := skel.find_bone("Foot" + side)
+	var hip := skel.get_bone_global_rest(skel.find_bone(thigh)).origin
+	var knee := skel.get_bone_global_rest(skel.find_bone(shin)).origin
+	var rest := skel.get_bone_global_rest(ankle)
+	var upper := hip.distance_to(knee)
+	var bottom := knee.distance_to(rest.origin)
+	var target := rest.origin + WALK_AXIS * (step.x * WALK_REACH) + Vector3.UP * (lower + step.y * 0.14)
+	var direction := (target - hip).normalized()
+	var length := clampf(hip.distance_to(target), absf(upper - bottom) + 0.0001, upper + bottom - 0.0001)
+	var along := (length * length + upper * upper - bottom * bottom) / (2.0 * length)
+	var bend := WALK_AXIS.slide(direction).normalized() * sqrt(maxf(0.0, upper * upper - along * along))
+	aim_bone(skel, thigh, hip + direction * along + bend)
+	aim_bone(skel, shin, hip + direction * length)
+	var parent := skel.get_bone_global_pose(skel.get_bone_parent(ankle)).basis
+	# Наклоняем носок только над землёй. На опоре подошва сохраняет угол позы покоя.
+	var sole := Basis(Vector3.RIGHT, step.x * step.y * 0.18) * rest.basis
+	skel.set_bone_pose_rotation(ankle, (parent.inverse() * sole).orthonormalized().get_rotation_quaternion())
 
 
 static func aim_bone(skel: Skeleton3D, bone: String, target: Vector3) -> void:

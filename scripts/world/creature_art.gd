@@ -71,15 +71,18 @@ static func draw(ci, at: Vector2, w: float, g: Dictionary, t := 0.0) -> void:
 	var pose: Dictionary = g.get("pose", {})
 	var arms: Array = pose.get("arms", [Vector2.ZERO, Vector2.ZERO])
 	var step: float = pose.get("leg", 0.0)
+	var feet: Array = pose.get("feet", [])
 	var sway := sin(t * 2.0) * w * 0.02 if pose.is_empty() else 0.0
 	for sx in [-1.0, 1.0]:
-		var off: Vector2 = arms[0 if sx < 0.0 else 1]
+		var side := 0 if sx < 0.0 else 1
+		var off: Vector2 = arms[side]
 		var arm := _arm_parts(shape, w, h, base, top, sx, fingers, sway * sx, g.get("long_arms", false), Vector2(off.x * sx, off.y) * w)
 		# Ладонь сглаживаем вместе с рукой — запястье без впадины; пальцы — потом.
 		parts.append(arm[0])
 		parts.append(arm[1])
 		hands.append_array(arm.slice(2))
-		parts.append_array(_leg_parts(shape, w, base, at, sx, maxf(0.0, step * sx) * w * 0.08))
+		var foot := Vector2(0.0, -maxf(0.0, step * sx) * 0.08) if feet.is_empty() else (feet[side] as Vector2)
+		parts.append_array(_leg_parts(shape, w, base, at + foot * w, sx))
 	# Сильное сглаживание: плечи, подмышки и бёдра — плавные дуги без ступенек.
 	# Оно же заливает просвет между ногами — его вырезаем аркой.
 	var core := _union(parts)
@@ -276,11 +279,10 @@ static func _crotch(shape: int, w: float, base: Vector2, at: Vector2) -> PackedV
 	return pts
 
 
-static func _leg_parts(shape: int, w: float, base: Vector2, at: Vector2, sx: float, lift := 0.0) -> Array[PackedVector2Array]:
-	at = at - Vector2(0, lift)
+static func _leg_parts(shape: int, w: float, base: Vector2, at: Vector2, sx: float) -> Array[PackedVector2Array]:
 	var lx := base.x + sx * w * (0.11 if shape == Shape.TRIANGLE else 0.2)
 	var hip := Vector2(lx, base.y - w * (0.1 if shape == Shape.TRIANGLE else 0.05))
-	var ankle := Vector2(lx + sx * w * 0.02, at.y - w * 0.05)
+	var ankle := at + Vector2(lx - base.x + sx * w * 0.02, -w * 0.05)
 	var foot := _rounded(_rect(Vector2(ankle.x - w * 0.085 + sx * w * 0.04, at.y - w * 0.085), Vector2(w * 0.17, w * 0.085)), w * 0.04)
 	return [_tube(PackedVector2Array([hip, ankle]), w * 0.065, w * 0.055), foot]
 
