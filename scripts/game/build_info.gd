@@ -101,7 +101,7 @@ const ROOMS := {
 		"Работник — по 1 на 2 м. Нужна энергия."],
 	RoomType.TELEPORT: ["Где угодно, на этой планете — нужна пара: гаврики входят в один и тут же выходят из другого.",
 		"Мгновенный переход: в обходе пути пара телепортов — один шаг. Если телепортов больше двух — из любого в любой.",
-		"Работников нет. Каждый — 15 рубинов, 15 алмазов и 15 аметистов (пара — по 30)."],
+		"Работников нет."],
 }
 
 
@@ -146,6 +146,8 @@ static func card(key: String, purpose := 0) -> Array:
 		if r.is_empty():
 			return [RoomType.purpose_name(purpose), [RoomType.purpose_hint(purpose)]]
 		var lines := ["Куда: " + r[0], "Как: " + r[1], r[2]]
+		if purpose == RoomType.TELEPORT:
+			lines.append(RoomType.teleport_cost_text())
 		var sm: String = RoomType.SUPER_MAT.get(purpose, "")
 		if not sm.is_empty():
 			lines.append("Супер-материал: %s — %s." % [Project.MATERIALS[sm][0].to_lower(),

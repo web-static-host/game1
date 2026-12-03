@@ -43,8 +43,8 @@ const EXPLOSIVE := [DEGAS, OIL_TANK]
 const REQUIRES := {KILN: "pottery", FORGE: "smelting", GENERATOR: "electricity", GAS_GEN: "chemistry", OIL_PUMP: "oil_drilling", OIL_TANK: "oil_drilling",
 	REFINERY: "refining", DIESEL_GEN: "combustion", LAUNCHPAD: "rocketry", ENRICHMENT: "nuclear", SHIP: "_ship", HEARTH_BRICK: "pottery", HEARTH_GAS: "gas_heating",
 	TELEPORT: "_ruby"}
-## Телепорт (тайна): из рубинов, алмазов и аметистов; пара — 30 каждого.
-const TELEPORT_COST := {"ruby": 15, "diamond": 15, "amethyst": 15}
+## Для одной площадки достаточно одного найденного рубина.
+const TELEPORT_COST := {"ruby": 1, "diamond": 15, "amethyst": 15}
 ## Вариант обустройства «очаг с кирпичными печами» (в выборе назначения и при улучшении);
 ## готовая комната — HEARTH с brick_stoves.
 const HEARTH_BRICK := 100
@@ -363,6 +363,11 @@ static func ladder_material(m: String) -> String:
 
 static func ladder_work(p: Project) -> float:
 	return p.rect.size.y * 8.0
+
+
+static func teleport_cost_text() -> String:
+	return "На одну площадку: рубины — %d, алмазы — %d, аметисты — %d." % [
+		TELEPORT_COST["ruby"], TELEPORT_COST["diamond"], TELEPORT_COST["amethyst"]]
 
 
 ## Стоимость и объём текущего обустройства (назначение или лестница).

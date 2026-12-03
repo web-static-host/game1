@@ -4340,14 +4340,19 @@ func test_ruby_teleport() -> void:
 	# Нашли рубин — сообщение и телепорт в стройке.
 	var res := _colony_with_room(26)
 	var colony: Colony = res[0]
+	var room: Project = res[1]
 	check(not colony.purpose_unlocked(RoomType.TELEPORT), "до находки телепорта нет")
 	var got := []
 	colony.secret_found.connect(func(t: String, _text: String) -> void: got.append(t))
-	colony.drop_item(Vector2i(0, 5), "ruby", 2)
+	colony.drop_item(Vector2i(0, 5), "ruby", 1)
 	check(got.size() == 1 and got[0].contains("рубин") and colony.purpose_unlocked(RoomType.TELEPORT), "нашли рубин — плашка и открыт телепорт")
+	check(RoomType.equip_cost(RoomType.TELEPORT, room) == {"ruby": 1, "diamond": 15, "amethyst": 15}, "стоимость одной площадки телепорта")
+	check(colony.set_purpose(room, RoomType.TELEPORT), "после находки можно обустроить телепорт")
+	room.delivered.merge({"diamond": 15, "amethyst": 15}, true)
+	colony._offline_deliver(room)
+	check(room.equip_paid and colony.drop_total("ruby") == 0, "одного найденного рубина хватает на одну площадку")
 	colony.drop_item(Vector2i(0, 5), "ruby", 1)
 	check(got.size() == 1, "плашка — только при первой находке")
-	check(RoomType.equip_cost(RoomType.TELEPORT, res[1]) == {"ruby": 15, "diamond": 15, "amethyst": 15}, "телепорт — 15 рубинов, алмазов и аметистов")
 	# Два телепорта: площадки связаны, гаврик переходит мгновенно.
 	var w := colony.world
 	var ax := _flat_x(w, colony.home.x + 40)
