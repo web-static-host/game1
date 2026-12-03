@@ -250,7 +250,7 @@ var _skins := {}
 ## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
 ## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
 const CACHE_DIR := "user://model_sheets"
-const CACHE_VER := "2"
+const CACHE_VER := "3"
 ## При подготовке дополнительных листов не задерживаем игровые кадры пачкой 3D-окон.
 const SHOTS_DURING_LOAD := 8
 const SHOTS_DURING_PLAY := 1
@@ -643,10 +643,8 @@ func _bake(key: String, attempt: int):
 		if ref != null:
 			ref.reset_bone_poses()
 		pose_skeleton(skel, pose.get("bones", []), ref)
-		var lower := 0.0
 		if pose.has("gait"):
-			lower = pose_walk(skel, pose["gait"], String(names[i]).begins_with("carry"))
-			model.position.y -= lower
+			pose_walk(skel, pose["gait"], String(names[i]).begins_with("carry"))
 		if kind == "body" or kind == "tool":
 			# Длинные руки — после позы: суставы повёрнуты как у обычных, руки просто длиннее.
 			_rig_arms(skel, p[2 if kind == "body" else 3] == "1")
@@ -724,7 +722,7 @@ func _bake(key: String, attempt: int):
 					parts.append([_copy(model, t[0], place * (t[1] as Transform3D)), t[2], kept])
 				if p[1] == "rod":
 					tip_local = place * ROD_TIP
-		var foot := cam.unproject_position(model.global_position + Vector3.UP * lower) / ss
+		var foot := cam.unproject_position(model.global_position) / ss
 		var hand := cam.unproject_position(skel.to_global(skel.get_bone_global_pose(skel.find_bone("Hand.R")).origin)) / ss
 		var eyes: Array[Vector2] = []
 		for e: Vector3 in eye_pts:
@@ -1865,31 +1863,36 @@ static func walk_foot(phase: float) -> Vector2:
 	return Vector2(2.0 * smoothstep(0.0, 1.0, t) - 1.0, sin(PI * t))
 
 
-## Опускаем корпус в момент контакта. Длины и положение суставов берём из каждой модели.
-static func pose_walk(skel: Skeleton3D, phase: float, carrying: bool) -> float:
-	var lower := 0.11 + 0.09 * cos(TAU * phase * 2.0)
-	_plant_foot(skel, ".R", walk_foot(phase), lower)
-	_plant_foot(skel, ".L", walk_foot(phase + 0.5), lower)
+## Корпус сохраняет высоту позы покоя, пока ноги поочерёдно делают шаг.
+static func pose_walk(skel: Skeleton3D, phase: float, carrying: bool) -> void:
+	_plant_foot(skel, ".R", walk_foot(phase))
+	_plant_foot(skel, ".L", walk_foot(phase + 0.5))
 	if not carrying:
 		var swing := cos(TAU * phase) * 17.0
 		rotate_bone(skel, "UpperArm.R", Vector3.RIGHT, swing)
 		rotate_bone(skel, "UpperArm.L", Vector3.RIGHT, -swing)
 	skel.force_update_all_bone_transforms()
-	return lower
 
 
-static func _plant_foot(skel: Skeleton3D, side: String, step: Vector2, lower: float) -> void:
+static func _plant_foot(skel: Skeleton3D, side: String, step: Vector2) -> void:
 	var thigh := "Thigh" + side
 	var shin := "Shin" + side
+	var shin_bone := skel.find_bone(shin)
 	var ankle := skel.find_bone("Foot" + side)
 	var hip := skel.get_bone_global_rest(skel.find_bone(thigh)).origin
-	var knee := skel.get_bone_global_rest(skel.find_bone(shin)).origin
+	var knee := skel.get_bone_global_rest(shin_bone).origin
 	var rest := skel.get_bone_global_rest(ankle)
 	var upper := hip.distance_to(knee)
 	var bottom := knee.distance_to(rest.origin)
-	var target := rest.origin + WALK_AXIS * (step.x * WALK_REACH) + Vector3.UP * (lower + step.y * 0.14)
+	var target := rest.origin + WALK_AXIS * (step.x * WALK_REACH) + Vector3.UP * (step.y * 0.14)
+	var length := hip.distance_to(target)
+	# В крайней точке немного удлиняем выпрямленную ногу, чтобы подошва достала до земли.
+	var reach := maxf(1.0, (length + 0.0001) / (upper + bottom))
+	skel.set_bone_pose_position(shin_bone, skel.get_bone_rest(shin_bone).origin * reach)
+	skel.set_bone_pose_position(ankle, skel.get_bone_rest(ankle).origin * reach)
+	upper *= reach
+	bottom *= reach
 	var direction := (target - hip).normalized()
-	var length := clampf(hip.distance_to(target), absf(upper - bottom) + 0.0001, upper + bottom - 0.0001)
 	var along := (length * length + upper * upper - bottom * bottom) / (2.0 * length)
 	var bend := WALK_AXIS.slide(direction).normalized() * sqrt(maxf(0.0, upper * upper - along * along))
 	aim_bone(skel, thigh, hip + direction * along + bend)
