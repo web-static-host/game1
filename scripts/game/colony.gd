@@ -4644,6 +4644,26 @@ func _complete_harvest(x: int, u: Unit, room := 0) -> void:
 
 # --- Копка -----------------------------------------------------------------------
 
+func _ore_yield(c: Vector2i) -> int:
+	var depth := c.y - world.gen.surface_y(c.x)
+	return 1 + int(WorldGen.hash01(c.x, c.y, 17) * (2.0 + depth / 250.0))
+
+
+## Когда выкопан последний рубиновый блок гнезда, доводим общую добычу до цены площадки.
+## Флаги копки уже сохраняются, а обычный выход клеток можно восстановить по координатам.
+func _ruby_deposit_bonus(c: Vector2i) -> int:
+	var deposit := WorldGen.ruby_deposit(c)
+	var total := 0
+	for y in range(deposit.position.y, deposit.end.y):
+		for x in range(deposit.position.x, deposit.end.x):
+			if world.get_natural_mat(x, y) != Mat.RUBY:
+				continue
+			if not world.is_dug(x, y):
+				return 0
+			total += _ore_yield(Vector2i(x, y))
+	return maxi(0, RoomType.TELEPORT_COST["ruby"] - total)
+
+
 ## finder — кто нашёл, если копал не гаврик (бур): так и пишется в журнале.
 func _complete_dig(c: Vector2i, p: Project, u: Unit, finder := "") -> void:
 	_wake_waiting(p)
@@ -4654,10 +4674,9 @@ func _complete_dig(c: Vector2i, p: Project, u: Unit, finder := "") -> void:
 	deepest_y = maxi(deepest_y, c.y)
 	var key := Mat.resource(m)
 	if not key.is_empty():
-		var amount := 1
-		if Mat.is_ore(m):
-			var depth := c.y - world.gen.surface_y(c.x)
-			amount = 1 + int(WorldGen.hash01(c.x, c.y, 17) * (2.0 + depth / 250.0))
+		var amount := _ore_yield(c) if Mat.is_ore(m) else 1
+		if m == Mat.RUBY:
+			amount += _ruby_deposit_bonus(c)
 		drop_item(c, key, amount, p)
 		if RoomType.RADIOACTIVE.has(key):
 			irradiate(u)
@@ -6370,7 +6389,7 @@ func _know(key: String) -> void:
 	known_resources[key] = true
 	if key == "ruby":
 		secret_found.emit("Вы нашли рубин!",
-			"Редчайший камень дальних планет. Теперь комнату можно обустроить как телепорт. Для перехода нужны две площадки на одной планете.\n\n"
+			"Редчайший камень дальних планет. При полной выработке месторождения рубинов хватит на одну площадку телепорта. Для перехода нужны две площадки на одной планете.\n\n"
 				+ RoomType.teleport_cost_text())
 		_log("Найден рубин! Открыт телепорт (назначение комнаты)", "good")
 

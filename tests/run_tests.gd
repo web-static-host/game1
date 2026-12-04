@@ -4346,13 +4346,16 @@ func test_ruby_teleport() -> void:
 	colony.secret_found.connect(func(t: String, _text: String) -> void: got.append(t))
 	colony.drop_item(Vector2i(0, 5), "ruby", 1)
 	check(got.size() == 1 and got[0].contains("рубин") and colony.purpose_unlocked(RoomType.TELEPORT), "нашли рубин — плашка и открыт телепорт")
-	check(RoomType.equip_cost(RoomType.TELEPORT, room) == {"ruby": 1, "diamond": 15, "amethyst": 15}, "стоимость одной площадки телепорта")
+	check(RoomType.equip_cost(RoomType.TELEPORT, room) == {"ruby": 15, "diamond": 15, "amethyst": 15}, "стоимость одной площадки телепорта")
 	check(colony.set_purpose(room, RoomType.TELEPORT), "после находки можно обустроить телепорт")
 	room.delivered.merge({"diamond": 15, "amethyst": 15}, true)
 	colony._offline_deliver(room)
-	check(room.equip_paid and colony.drop_total("ruby") == 0, "одного найденного рубина хватает на одну площадку")
-	colony.drop_item(Vector2i(0, 5), "ruby", 1)
+	check(not room.equip_paid and colony.remaining(room).get("ruby", 0) == 14, "после одного рубина площадке нужно ещё 14")
+	colony.drop_item(Vector2i(0, 5), "ruby", 14)
 	check(got.size() == 1, "плашка — только при первой находке")
+	for i in ceili(14.0 / colony.carry_cap()):
+		colony._offline_deliver(room)
+	check(room.equip_paid and colony.drop_total("ruby") == 0, "15 рубинов оплачивают одну площадку")
 	# Два телепорта: площадки связаны, гаврик переходит мгновенно.
 	var w := colony.world
 	var ax := _flat_x(w, colony.home.x + 40)
@@ -4383,6 +4386,31 @@ func test_ruby_teleport() -> void:
 	var uni := Universe.new()
 	uni.load_dict({"worlds": [{"planet": "mars", "seed": 5, "gen": 8, "colony": {}}]})
 	check((uni.worlds[0]["world"] as WorldData).gen.version == 9, "мир Марса из старого сохранения — с новыми породами")
+	_test_ruby_deposit_yield(nep)
+
+
+func _test_ruby_deposit_yield(gen: WorldGen) -> void:
+	# Небольшое гнездо у пещеры, обычный выход четырёх клеток — 11 рубинов.
+	var cells := [Vector2i(-2340, 594), Vector2i(-2339, 594), Vector2i(-2340, 595), Vector2i(-2339, 596)]
+	var world := WorldData.new(gen)
+	var colony := Colony.new(world)
+	for c in cells.slice(0, 2):
+		colony._complete_dig(c, null, null)
+	var earned := colony.drop_total("ruby")
+	check(earned > 0 and earned < 15, "невыработанное месторождение даёт обычную добычу")
+	var saved := SaveSystem.serialize(world, colony, Vector2i.ZERO)
+	var restored_world := WorldData.new(gen)
+	var restored := Colony.new(restored_world)
+	SaveSystem.apply(saved, restored_world, restored)
+	for c in cells.slice(2):
+		restored._complete_dig(c, null, null, "Бур")
+	check(restored.drop_total("ruby") == 15, "небольшое месторождение после загрузки даёт 15 рубинов")
+	# В этом гнезде осталась одна природная рубиновая клетка.
+	var single := Vector2i(-1579, 714)
+	restored._complete_dig(single, null, null)
+	check(restored.drop_total("ruby") == 30, "из другого месторождения тоже выходит достаточно на площадку")
+	restored._complete_dig(single, null, null)
+	check(restored.drop_total("ruby") == 30, "выработанная клетка повторно рубинов не даёт")
 
 
 ## Снесли склад — что в нём лежало, не копится «у базы»: в другой склад, а что не влезло — на пол.

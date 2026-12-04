@@ -43,8 +43,8 @@ const EXPLOSIVE := [DEGAS, OIL_TANK]
 const REQUIRES := {KILN: "pottery", FORGE: "smelting", GENERATOR: "electricity", GAS_GEN: "chemistry", OIL_PUMP: "oil_drilling", OIL_TANK: "oil_drilling",
 	REFINERY: "refining", DIESEL_GEN: "combustion", LAUNCHPAD: "rocketry", ENRICHMENT: "nuclear", SHIP: "_ship", HEARTH_BRICK: "pottery", HEARTH_GAS: "gas_heating",
 	TELEPORT: "_ruby"}
-## Для одной площадки достаточно одного найденного рубина.
-const TELEPORT_COST := {"ruby": 1, "diamond": 15, "amethyst": 15}
+## Минимальный выход рубинов с месторождения покрывает стоимость одной площадки.
+const TELEPORT_COST := {"ruby": 15, "diamond": 15, "amethyst": 15}
 ## Вариант обустройства «очаг с кирпичными печами» (в выборе назначения и при улучшении);
 ## готовая комната — HEARTH с brick_stoves.
 const HEARTH_BRICK := 100

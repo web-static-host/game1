@@ -416,13 +416,19 @@ func material_at(x: int, y: int) -> int:
 ## Рубины — только на дальних планетах, глубже 400 м: редкие гнёзда (участок 6×6, в нём
 ## чуть больше половины клеток — рубин).
 const RUBY_DEPTH := 400
+const RUBY_DEPOSIT_SIZE := 6
+
+
+static func ruby_deposit(c: Vector2i) -> Rect2i:
+	var size := RUBY_DEPOSIT_SIZE
+	return Rect2i(c - Vector2i(posmod(c.x, size), posmod(c.y, size)), Vector2i(size, size))
 
 
 func _ruby(x: int, y: int) -> bool:
 	var chance := float(planet.get("ruby", 0.0))
 	if chance <= 0.0:
 		return false
-	return hash01(floori(x / 6.0), floori(y / 6.0), world_seed + 203) < chance and hash01(x, y, world_seed + 204) < 0.55
+	return hash01(floori(float(x) / RUBY_DEPOSIT_SIZE), floori(float(y) / RUBY_DEPOSIT_SIZE), world_seed + 203) < chance and hash01(x, y, world_seed + 204) < 0.55
 
 
 ## Земная порода m в клетке (x, y) -> порода этой планеты.
