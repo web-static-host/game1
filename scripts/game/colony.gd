@@ -349,7 +349,7 @@ func wake_idle() -> void:
 			u.retry = 0.05 * (i % 10)
 			i += 1
 			u.idle_fails = 0
-		elif u.task == Unit.Task.STROLL:
+		elif u.task == Unit.Task.STROLL and u.project_id == 0:
 			_drop(u)
 
 
@@ -1152,13 +1152,13 @@ func workers_on(p: Project) -> int:
 		if _ctx_workers.is_empty():
 			_ctx_workers[0] = 0
 			for u in units:
-				if u.project_id != 0 and u.task not in [Unit.Task.SLEEP, Unit.Task.EAT, Unit.Task.HAUL]:
+				if u.project_id != 0 and u.task not in [Unit.Task.SLEEP, Unit.Task.EAT, Unit.Task.HAUL, Unit.Task.STROLL]:
 					_ctx_workers[u.project_id] = int(_ctx_workers.get(u.project_id, 0)) + 1
 		return int(_ctx_workers.get(p.id, 0))
 	# Носильщики — не рабочие стройки или мастерской: материалы и сырьё носят сверх мест.
 	var n := 0
 	for u in units:
-		if u.project_id == p.id and u.task not in [Unit.Task.SLEEP, Unit.Task.EAT, Unit.Task.HAUL]:
+		if u.project_id == p.id and u.task not in [Unit.Task.SLEEP, Unit.Task.EAT, Unit.Task.HAUL, Unit.Task.STROLL]:
 			n += 1
 	return n
 
@@ -2912,8 +2912,9 @@ func _rebuild_climb() -> void:
 	var site := {}
 	for p in projects:
 		if p.phase == Project.Phase.DIG or p.phase == Project.Phase.BUILD:
-			for c in p.cells():
-				site[c] = true
+			if p.kind != Project.Kind.BRIDGE:
+				for c in p.cells():
+					site[c] = true
 			if p.kind == Project.Kind.TUNNEL or p.kind == Project.Kind.MINE or p.kind == Project.Kind.LIFT:
 				_scaffold_down(p, lad)
 	for p in projects:
@@ -3328,6 +3329,52 @@ func bridge_meters_done(p: Project) -> int:
 ## Мост строят от этого края (true — от правого).
 func bridge_from_right(p: Project) -> bool:
 	return absi(p.rect.end.x - 1 - home.x) < absi(p.rect.position.x - home.x)
+
+
+## Настил до конца стройки используется только бригадой этого моста.
+func _bridge_plank(p: Project, c: Vector2i) -> bool:
+	if p == null or p.kind != Project.Kind.BRIDGE or not p.has_cell(c) or c.y != p.rect.position.y:
+		return false
+	var offset := c.x - p.rect.position.x
+	var i := p.rect.size.x - 1 - offset if bridge_from_right(p) else offset
+	return i < bridge_meters_done(p) and pathing.passable(c) and world.is_open(c.x, c.y - 1)
+
+
+func _advance_bridge_builder(u: Unit, p: Project) -> void:
+	var c := u.cell()
+	var right := bridge_from_right(p)
+	var step := Vector2i.LEFT if right else Vector2i.RIGHT
+	var start := Vector2i(p.rect.end.x - 1 if right else p.rect.position.x, p.rect.position.y)
+	if c != start - step and not _bridge_plank(p, c):
+		return
+	var next := c + step
+	if not _bridge_plank(p, next):
+		return
+	u.path = [next]
+	u.path_i = 0
+	u.node_ok_i = -1
+	u.state = Unit.State.MOVE
+
+
+## Уходя со стройки, строитель возвращается на берег по уже уложенному настилу.
+func _leave_bridge(u: Unit, p: Project) -> void:
+	var c := u.cell()
+	if pathing.node(c) or not _bridge_plank(p, c):
+		return
+	var step := Vector2i.RIGHT if bridge_from_right(p) else Vector2i.LEFT
+	var retreat: Array[Vector2i] = []
+	while _bridge_plank(p, c):
+		var next := c + step
+		retreat.append(next)
+		if pathing.node(next):
+			u.task = Unit.Task.STROLL
+			u.project_id = p.id
+			u.path = retreat
+			u.path_i = 0
+			u.node_ok_i = -1
+			u.state = Unit.State.MOVE
+			return
+		c = next
 
 
 ## Остановить мост: построенная часть у берега остаётся пристанью, дерево за
@@ -6192,6 +6239,8 @@ func _workplace_warm(u: Unit) -> bool:
 func _needs_interrupt(u: Unit) -> bool:
 	if u.task == Unit.Task.SLEEP or u.task == Unit.Task.EAT or u.task == Unit.Task.WARM:
 		return false
+	if u.task == Unit.Task.STROLL and u.project_id != 0:
+		return false
 	if u.satiety < 15.0 and has_food():
 		return true
 	# Ношу в руках доносит (иначе бросал руду на полу холодного склада и бежал греться),
@@ -6412,7 +6461,11 @@ func _move(u: Unit, dt: float) -> void:
 		# гаврик идёт к новой клетке или мир где-то поменялся (раньше — каждый кадр).
 		var nk := _node_key()
 		if u.node_ok_i != u.path_i or u.node_ok_key != nk:
-			if not pathing.node(u.path[u.path_i]):
+			var cell := u.path[u.path_i]
+			var bridge_access := (
+				u.task in [Unit.Task.BUILD, Unit.Task.STROLL] and _bridge_plank(project_by_id(u.project_id), cell)
+			)
+			if not pathing.node(cell) and not bridge_access:
 				_drop(u)
 				return
 			u.node_ok_i = u.path_i
@@ -6648,6 +6701,8 @@ func _work(u: Unit, dt: float) -> void:
 			p.build_done += rate * build_bonus()
 			if p.build_done >= p.build_work():
 				_finish_project(p)
+			elif p.kind == Project.Kind.BRIDGE:
+				_advance_bridge_builder(u, p)
 		Unit.Task.EQUIP:
 			var p := project_by_id(u.project_id)
 			# Золотой космодром — ракету собирают быстрее.
@@ -6827,6 +6882,9 @@ func _task_valid(u: Unit) -> bool:
 
 func _drop(u: Unit) -> void:
 	_ctx_reset()
+	var bridge: Project
+	if u.task in [Unit.Task.BUILD, Unit.Task.STROLL] and u.project_id != 0:
+		bridge = project_by_id(u.project_id)
 	var key = _reserve_key(u)
 	if key != null and reserved.get(key) == u.id:
 		reserved.erase(key)
@@ -6855,6 +6913,8 @@ func _drop(u: Unit) -> void:
 	u.work_t = 0.0
 	if u.state != Unit.State.FALL:
 		u.state = Unit.State.IDLE
+		if bridge != null and bridge.kind == Project.Kind.BRIDGE:
+			_leave_bridge(u, bridge)
 	u.retry = 0.2
 
 
@@ -6882,10 +6942,9 @@ func _reserve_key(u: Unit) -> Variant:
 ## рубят, не ловят рыбу, не фермерствуют и ничего не носят на хранение.
 func _task_order(u: Unit) -> Array[String]:
 	# need — добыть то, чего не хватает стройке: это тоже стройка, она важнее переноски.
-	# Назначенный на место работы с него не уходит: ни копать, ни строить, ни носить на
-	# чужие стройки (раньше при любой паузе мастерской уходил — и застревал на чужой стройке).
+	# Назначенный сначала проверяет работу в своей комнате.
 	if u.workplace != 0:
-		return ["workplace"]
+		return ["workplace", "projects"]
 	if u.profession == Unit.Prof.HAULER:
 		return ["haul", "projects", "need"]
 	# Шахтёр — только шахты (копает, крепит, чинит), строитель — остальные стройки.
@@ -6966,8 +7025,7 @@ func _assign_core(u: Unit) -> bool:
 	for kind in _task_order(u):
 		match kind:
 			"workplace":
-				if _try_workplace(u, parents, dist) or _haul_near_workplace(u, parents, dist) \
-						or _wait_at_workplace(u, parents, dist):
+				if _try_workplace(u, parents, dist) or _haul_near_workplace(u, parents, dist):
 					return true
 			"harvest":
 				if _try_harvest(u, parents, dist):
@@ -6998,7 +7056,7 @@ func _assign_core(u: Unit) -> bool:
 				if _try_logistics(u, parents, dist):
 					return true
 			"projects":
-				if _try_projects(u, parents, dist):
+				if (u.workplace == 0 or _construction_open()) and _try_projects(u, parents, dist):
 					return true
 			"mines":
 				if _try_projects(u, parents, dist, Project.Kind.MINE):
@@ -7007,8 +7065,8 @@ func _assign_core(u: Unit) -> bool:
 				if _try_projects(u, parents, dist, -1, Project.Kind.MINE):
 					return true
 	# Работник ждёт на своём месте работы, а не тянется к базе.
-	if u.workplace != 0 and _near_rect(site_rect(project_by_id(u.workplace)), dist) != null:
-		return false
+	if u.workplace != 0:
+		return _wait_at_workplace(u, parents, dist)
 	return _return_home(u, parents, dist)
 
 
@@ -11158,6 +11216,12 @@ func load_dict(d: Dictionary) -> void:
 		fish[int(k)] = float(fd[k])
 	var h: Array = d.get("home", [0, world.gen.surface_y(0)])
 	home = Vector2i(int(h[0]), int(h[1]))
+	# Текущее задание не хранится в сохранении. С настила рабочий сначала сходит на берег.
+	for p in projects:
+		if p.kind == Project.Kind.BRIDGE and p.phase == Project.Phase.BUILD:
+			for u in units:
+				if p.has_cell(u.cell()):
+					_leave_bridge(u, p)
 	if ex.size() == 4:
 		explored_min = int(ex[0])
 		explored_max = int(ex[1])

@@ -28,6 +28,7 @@ func _initialize() -> void:
 	test_aging()
 	test_tunnel_throughput()
 	test_professions()
+	test_workplace_construction()
 	test_roles()
 	test_build_rules_v2()
 	test_physics()
@@ -919,7 +920,7 @@ func test_professions() -> void:
 	u.profession = Unit.Prof.ANY
 	u.workplace = 999
 	check(colony._task_order(u)[0] == "workplace", "назначенный сначала идёт на своё место работы")
-	check(colony._task_order(u) == ["workplace"], "назначенный не уходит с места работы на стройки и переноску")
+	check(colony._task_order(u) == ["workplace", "projects"], "без работы в комнате назначенный помогает на стройке")
 	u.last_project = 1
 	u.last_work_t = colony.game_time
 	check(colony._own_project(u) == null, "назначенный не держится чужой стройки")
@@ -929,6 +930,34 @@ func test_professions() -> void:
 	var kid := colony._new_unit(Unit.Sex.FEMALE, Vector2.ZERO)
 	kid.child = true
 	check(colony.adults() == 5, "дети не считаются рабочими")
+
+
+func test_workplace_construction() -> void:
+	var colony := _new_colony(28)
+	var w := colony.world
+	var x := _flat_x(w, _find_solid_column(w))
+	_start(colony, x)
+	var lab := _fake_room(colony, RoomType.LAB, x)
+	var u := colony.units[0]
+	u.pos = Vector2(lab.rect.get_center().x, lab.rect.end.y - 1)
+	var c := u.cell() + Vector2i.DOWN
+	var build := Project.new()
+	build.kind = Project.Kind.ROOM
+	build.id = 910
+	build.rect = Rect2i(c, Vector2i(1, 1))
+	build.phase = Project.Phase.BUILD
+	build.paid = true
+	colony.projects.append(build)
+	colony.inventory["food"] = 200
+	u.satiety = 100.0
+	check(colony.assign_work(u, lab).is_empty(), "учёный назначен в лабораторию")
+	check(colony._assign(u) and u.task == Unit.Task.BUILD and u.project_id == build.id,
+		"учёный при простое лаборатории помогает строить")
+	check(u.workplace == lab.id, "помощь на стройке сохраняет назначение")
+	colony._drop(u)
+	colony.research.start("pottery")
+	check(colony._assign(u) and u.task == Unit.Task.RESEARCH and u.project_id == lab.id,
+		"назначенный учёный сначала выбирает исследование")
 
 
 func test_roles() -> void:
@@ -2042,6 +2071,9 @@ func test_scouting() -> void:
 ## Дерево наук: все требования существуют, всё изучается по порядку, эффекты работают.
 func test_tech_tree() -> void:
 	var r := Research.new()
+	check(r.can_choose_next() and r.start("pottery") and not r.can_choose_next(), "значок науки гаснет при запуске исследования")
+	r.add(10000.0)
+	check(r.can_choose_next(), "после завершения можно выбрать следующее исследование")
 	for id in Research.TECHS:
 		for need in Research.TECHS[id][3]:
 			check(Research.TECHS.has(need), "%s требует существующую %s" % [id, need])
@@ -2059,6 +2091,7 @@ func test_tech_tree() -> void:
 					break
 		r.add(10000.0)
 	check(r.done.size() == Research.TECHS.size(), "все %d технологий можно изучить (%d)" % [Research.TECHS.size(), r.done.size()])
+	check(not r.can_choose_next(), "когда всё изучено, значок науки погашен")
 	check(colony.dig_bonus() == 1.5 and dig == 1.0, "железный инструмент: копка в полтора раза быстрее")
 	check(colony.carry_cap() == 8 and colony.build_bonus() == 1.5 and colony.automation_bonus() == 1.5, "тачки, плотники, автоматика")
 	check(colony.farm_bonus() >= 1.25, "агрономия прибавила урожай")
@@ -5472,6 +5505,16 @@ func test_walk_floor_only() -> void:
 	check(not colony.pathing.node(mid_right) and not colony.pathing.node(Vector2i(r.position.x + 2, r.position.y + 1)),
 		"в середине комнаты по воздуху не стоят")
 	check(colony.pathing.node(Vector2i(r.position.x + 2, r.end.y - 1)), "по полу ходят")
+	var wall := Vector2i(r.position.x, r.end.y - 1)
+	var tunnel := wall + Vector2i(-1, -1)
+	colony.pathing.ladders[tunnel] = true
+	check(not colony.pathing._diagonal_allowed(tunnel, wall) and not colony.pathing._diagonal_allowed(wall, tunnel),
+		"между лестницей и комнатой диагональ закрыта в обе стороны")
+	colony.pathing.ladders.erase(tunnel)
+	colony.interior[tunnel] = 991
+	check(not colony.pathing._diagonal_allowed(tunnel, wall) and not colony.pathing._diagonal_allowed(wall, tunnel),
+		"между горизонтальным тоннелем и комнатой диагональ закрыта в обе стороны")
+	colony.interior.erase(tunnel)
 	# Шахта: готовая — только по полу.
 	var mine := Project.new()
 	mine.id = 990
@@ -5706,8 +5749,28 @@ func test_bridge_and_pier() -> void:
 	var pr: Rect2i = colony.water_rects(span.x, span.x + 4)["pier"]
 	check(colony.validate(Project.Kind.BRIDGE, br).is_empty(), "мост можно: " + colony.validate(Project.Kind.BRIDGE, br))
 	var bridge := colony.create_project(Project.Kind.BRIDGE, br)
+	var wet := Vector2i(span.x, br.position.y)
+	bridge.phase = Project.Phase.BUILD
+	bridge.paid = true
+	bridge.build_done = bridge.build_work() * 0.9
+	w.set_dug(wet.x, wet.y)
+	check(not colony.pathing.node(wet), "даже уложенные доски строящегося моста недоступны прохожим")
+	var step := Vector2i.LEFT if colony.bridge_from_right(bridge) else Vector2i.RIGHT
+	var plank := Vector2i(br.end.x - 1 if step.x < 0 else br.position.x, br.position.y)
+	var paid_plank := plank + step
+	for c in [plank, paid_plank, plank - step]:
+		w.set_dug(c.x, c.y)
+	var builder := colony.units[0]
+	builder.pos = Vector2(plank)
+	builder.project_id = bridge.id
+	builder.task = Unit.Task.BUILD
+	colony._advance_bridge_builder(builder, bridge)
+	check(builder.path == [paid_plank], "строитель может идти по уложенному настилу своего моста")
+	colony._move(builder, 10.0)
+	check(builder.cell() == paid_plank, "строитель дошёл по своему настилу")
 	bridge.phase = Project.Phase.DONE
 	colony._register_deck(bridge)
+	check(colony.pathing.node(wet), "достроенный мост доступен всем")
 	check(colony.validate(Project.Kind.PIER, pr).is_empty(), "при мосте пристань ставится: " + colony.validate(Project.Kind.PIER, pr))
 	var pier := colony.create_project(Project.Kind.PIER, pr)
 	check(pier != null, "пристань заложена рядом с мостом")

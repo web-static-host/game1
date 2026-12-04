@@ -104,6 +104,7 @@ var _date_panel: PanelContainer
 var _res_sig := ""
 var _build_btn: IconButton
 var _build_row: PanelContainer
+var _science_btn: IconButton
 var _room_grid: GridContainer
 ## Инструменты стройки: режим -> кнопка; почему недоступен (пусто — доступен).
 var _tool_btns := {}
@@ -464,7 +465,7 @@ func _build_bottom(box: VBoxContainer) -> void:
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	head.add_child(title)
 	var close := IconButton.make("close", "", 44, 44)
-	close.pressed.connect(func() -> void: _build_btn.button_pressed = false)
+	close.pressed.connect(_hide_build_row)
 	head.add_child(close)
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 8)
@@ -507,9 +508,9 @@ func _build_bottom(box: VBoxContainer) -> void:
 	objects.pressed.connect(func() -> void: objects_pressed.emit())
 	_objects_btn = objects
 	bar.add_child(objects)
-	var science := IconButton.make("flask", "Наука")
-	science.pressed.connect(func() -> void: science_pressed.emit())
-	bar.add_child(science)
+	_science_btn = IconButton.make("flask", "Наука")
+	_science_btn.pressed.connect(func() -> void: science_pressed.emit())
+	bar.add_child(_science_btn)
 	var worlds := IconButton.make("planet", "Планеты")
 	worlds.pressed.connect(func() -> void: worlds_pressed.emit())
 	worlds.visible = false
@@ -609,7 +610,17 @@ func _on_build_toggled(on: bool) -> void:
 	if on:
 		close_overlays()
 		build_opened.emit()
+		_build_btn.set_pressed_no_signal(true)
 	_build_row.visible = on
+
+
+func _hide_build_row() -> void:
+	_build_row.hide()
+	_build_btn.set_pressed_no_signal(false)
+
+
+func set_science_available(on: bool) -> void:
+	_science_btn.set_badge("warning" if on else "")
 
 
 ## Открыто только одно окно: карточка, меню, подменю стройки или новая игра.
@@ -618,8 +629,7 @@ func close_overlays() -> void:
 	_menu.visible = false
 	_sub.visible = false
 	if not _placing:
-		_build_row.visible = false
-		_build_btn.set_pressed_no_signal(false)
+		_hide_build_row()
 
 
 func _pick_tool(mode: int, glyph: String, caption: String) -> void:
@@ -1024,8 +1034,7 @@ func show_panel(spec: Dictionary) -> void:
 	_menu.visible = false
 	_sub.visible = false
 	if not _placing:
-		_build_row.visible = false
-		_build_btn.set_pressed_no_signal(false)
+		_hide_build_row()
 	# Та же карточка заново (после нажатия в ней) — прокрутка остаётся; другая — с начала.
 	# Опознаём по "id", если он есть (заголовок со счётчиком — «Экипаж: 3 из 10» — меняется
 	# от нажатия в списке, а это то же окно), иначе по заголовку.
@@ -1818,7 +1827,7 @@ func _fit_actions_row() -> void:
 
 ## Кнопка действия карточки: значок по смыслу, цвет — зелёный «Назначить», красный «Снести»…
 const ACCENT_DOT := Color(1.0, 0.62, 0.2)
-const ACTION_ICONS := [["Изменить", "build"], ["Отменить", "close"], ["Остановить", "close"], ["Пауза", "speed"],
+const ACTION_ICONS := [["Изменить", "build"], ["Отменить", "close"], ["Снять с работы", "close"], ["Остановить", "close"], ["Пауза", "speed"],
 	["Продолжить", "speed"], ["Снять приоритет", "warning"], ["Разобрать завал", "mine"], ["Отправить", "look"], ["Работа", "build"], ["Родословная", "people"], ["Гаврики", "people"], ["Продлить", "bridge"], ["Сверлить", "build"], ["Назначить", "people"], ["Обустроить", "build"], ["Сдвинуть", "bridge"], ["Свет", "power"],
 	["Включить свет", "power"], ["Выключить свет", "power"], ["Перестроить", "room"], ["Снести", "close"], ["Ремонт", "repair"],
 	["Пауза", "speed"], ["Продолжить", "speed"], ["Приоритет", "warning"], ["Собрать ракету", "rocket"], ["Запустить", "rocket"]]

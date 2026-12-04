@@ -167,19 +167,19 @@ func _neighbors(c: Vector2i) -> Array[Vector2i]:
 		else:
 			var step_up := c + Vector2i(dx, -1)
 			var ledge := c + Vector2i(dx, -2)
-			if _pass_m(c + UP * 2) and _node_m(step_up):
+			if _pass_m(c + UP * 2) and _node_m(step_up) and _diagonal_allowed(c, step_up):
 				out.append(step_up)
 			elif _pass_m(c + UP * 2) and _pass_m(c + UP * 3) and _node_m(ledge) and not climbable(ledge) \
-					and not (on_ladder and _node_m(up)):
+					and not (on_ladder and _node_m(up)) and _diagonal_allowed(c, ledge):
 				# Уступ в 2 м — залезают (на лестницу так не прыгают: по ней лезут). И с лестницы,
 				# что идёт дальше вверх, — тоже нет: иначе путь «прыгнуть с лестницы на пол шахты
 				# сбоку и шагнуть обратно» был той же длины, и гаврик заходил в каждую шахту по пути.
 				out.append(ledge)
 			var step_down := c + Vector2i(dx, 1)
 			var drop := c + Vector2i(dx, 2)
-			if _pass_m(side) and _node_m(step_down):
+			if _pass_m(side) and _node_m(step_down) and _diagonal_allowed(c, step_down):
 				out.append(step_down)
-			elif not on_ladder and _pass_m(side) and _pass_m(side + DOWN) and _node_m(drop) and not climbable(drop):
+			elif not on_ladder and _pass_m(side) and _pass_m(side + DOWN) and _node_m(drop) and not climbable(drop) and _diagonal_allowed(c, drop):
 				# Спрыгивают с уступа в 2 м (с лестницы и на лестницу — нет: по ней слезают).
 				out.append(drop)
 			# Щель в 1 клетку (осыпался песок, трещина) — перешагивают: иначе узкая трещина
@@ -188,6 +188,29 @@ func _neighbors(c: Vector2i) -> Array[Vector2i]:
 			if not on_ladder and _pass_m(side) and _pass_m(side + UP) and not standable(side) and _node_m(over):
 				out.append(over)
 	return out
+
+
+## Между комнатой и выработкой сначала меняют этаж, потом входят по горизонтали.
+func _diagonal_allowed(a: Vector2i, b: Vector2i) -> bool:
+	var room_a := _room_at(a)
+	var room_b := _room_at(b)
+	if room_a == room_b:
+		return true
+	var other := b if room_a != 0 else a
+	return not (ladders.has(other) or interior.has(other) or sites.has(other))
+
+
+## В room_cells нет стен с лестницами, поэтому сверяем их с соседней клеткой комнаты.
+func _room_at(c: Vector2i) -> int:
+	if deck.has(c):
+		return 0
+	var id: int = room_cells.get(c, 0)
+	if id != 0:
+		return id
+	id = interior.get(c, 0)
+	if id != 0 and (room_cells.get(c + Vector2i.LEFT, 0) == id or room_cells.get(c + Vector2i.RIGHT, 0) == id):
+		return id
+	return 0
 
 
 ## Обход в ширину от start. Возвращает [parents: Dictionary, dist: Dictionary].

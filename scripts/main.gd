@@ -1073,6 +1073,10 @@ func _show_unit(u: Unit) -> void:
 			["Работа", func() -> void: _work_window(u)],
 			["Родословная", func() -> void: _show_lineage(colony.unit_uid(u), 2, func() -> void: _show_unit(u))],
 			["Гаврики", _show_people]]
+		if not colony.is_free(u) or u.next_prof >= 0 or u.next_workplace != 0:
+			spec["actions"].insert(2, ["Снять с работы", func() -> void:
+				colony.set_profession(u, Unit.Prof.ANY)
+				_show_unit(u), "danger"])
 	else:
 		spec["actions"] = [["Родословная", func() -> void: _show_lineage(colony.unit_uid(u), 2, func() -> void: _show_unit(u))]]
 	hud.show_panel(spec)
@@ -1106,7 +1110,7 @@ func _work_window(u: Unit, start := 0) -> void:
 			"sub": "подходит на %d%% · мест %d/%d" % [roundi(colony.suitability(u, p) * 100), taken, slots], "no_cost": true,
 			"error": "мест нет" if taken >= slots and u.workplace != p.id else ""})
 	tabs.append({"name": "Место работы", "options": popts,
-		"hint": "Своё место — гаврик работает только там. Сверху — где он лучше всего.",
+		"hint": "Гаврик в первую очередь работает на своём месте. Сверху — где он лучше всего.",
 		"empty": "Нет комнат для работы: ферма, лаборатория, печь, кузница, склад, пристань.",
 		"on_pick": func(i: int) -> void:
 			var err := colony.assign_work(u, places[i], _finish_first)
@@ -1389,7 +1393,7 @@ func _unit_spec(u: Unit) -> Dictionary:
 		# Почему не на своём месте: холодная ферма — грибы не растут, работы нет, помогает другим.
 		var wp := colony.project_by_id(u.workplace) if u.workplace != 0 else null
 		if wp != null and wp.purpose == RoomType.FARM and not colony.farm_warm(wp):
-			tags.append(["Ферма холодная (%d °C, нужно от %d °C) — грибы не растут, фермер ждёт у фермы. Поставьте рядом очаг" % [
+			tags.append(["Ферма холодная (%d °C, нужно от %d °C) — грибы не растут. Поставьте рядом очаг" % [
 				roundi(colony.room_temp(wp)), roundi(Colony.FARM_MIN_TEMP)], Color(1.0, 0.7, 0.45)])
 		elif u.task == Unit.Task.WARM:
 			tags.append(["%s — здоровье %d%% (греется до %d%%%s)" % ["Остывает: перегрелся(лась) и ослаб(ла)" if u.too_hot else "Греется: замёрз(ла) и ослаб(ла)",
@@ -2442,6 +2446,24 @@ func _calling_text(u: Unit, task: int) -> String:
 	return ""
 
 
+func _current_job_text(u: Unit) -> String:
+	var place := colony.project_by_id(u.workplace)
+	var activity: Project
+	if u.task in [Unit.Task.DIG, Unit.Task.SUPPORT, Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR]:
+		activity = colony.project_by_id(u.project_id)
+	if place != null:
+		var c := place.rect.get_center()
+		var assignment := "%s · x %d, отметка %d м" % [colony.workplace_name(place), c.x, -c.y]
+		if activity != null and activity != place:
+			return "Сейчас на стройке: %s · место работы: %s" % [activity.title(), assignment]
+		return "Место работы: " + assignment
+	if activity != null:
+		return "Сейчас на стройке: %s · %s" % [activity.title(), colony.role_name(u).to_lower()]
+	if colony.is_free(u):
+		return "Место работы: не назначено"
+	return "Роль: " + colony.role_name(u).to_lower()
+
+
 ## «сила, выносливость (вполовину)».
 func _job_stats_text(task: int) -> String:
 	var st: Array = Colony.JOB_STATS.get(task, [])
@@ -2483,12 +2505,11 @@ func _pick_worker(p: Project) -> void:
 	var task := colony.work_task(p)
 	cands = cands.filter(func(u: Unit) -> bool: return _pick_pass(u, task))
 	for u: Unit in cands:
-		var info := "подходит на %d%% · %s · навык %d%s" % [roundi(colony.suitability(u, p) * 100),
+		var info := "Подходит на %d%% · %s · навык %d%s" % [roundi(colony.suitability(u, p) * 100),
 			_fit_text(u, task), u.level(colony.work_skill(p)), _calling_text(u, task)]
 		var busy := not colony.is_free(u)
-		if busy:
-			info = "ЗАНЯТ: %s · %s" % [colony.role_name(u).to_lower(), info]
-		items.append({"looks": _looks(u), "open": _opener(u, func() -> void: _pick_worker(p)), "name": _name_sex(u), "info": _family_text(u) + " · " + info,
+		items.append({"looks": _looks(u), "open": _opener(u, func() -> void: _pick_worker(p)), "name": _name_sex(u),
+			"info": "%s\n%s\n%s" % [info, _current_job_text(u), _family_text(u)],
 			"button": "Забрать" if busy else "Назначить", "style": "danger" if busy else "",
 			"pick": func() -> void:
 				var err := colony.assign_work(u, p, _finish_first)
@@ -2517,12 +2538,11 @@ func _pick_worker_over(p: Project) -> void:
 	cands = cands.filter(func(u: Unit) -> bool: return _pick_pass(u, task))
 	var items := []
 	for u: Unit in cands:
-		var info := "подходит на %d%% · %s · навык %d%s" % [roundi(colony.suitability(u, p) * 100),
+		var info := "Подходит на %d%% · %s · навык %d%s" % [roundi(colony.suitability(u, p) * 100),
 			_fit_text(u, task), u.level(colony.work_skill(p)), _calling_text(u, task)]
 		var busy := not colony.is_free(u)
-		if busy:
-			info = "ЗАНЯТ: %s · %s" % [colony.role_name(u).to_lower(), info]
-		items.append({"looks": _looks(u), "name": _name_sex(u), "info": _family_text(u) + " · " + info,
+		items.append({"looks": _looks(u), "name": _name_sex(u),
+			"info": "%s\n%s\n%s" % [info, _current_job_text(u), _family_text(u)],
 			"button": "Забрать" if busy else "Назначить", "style": "danger" if busy else "",
 			"pick": func() -> void:
 				var err := colony.assign_work(u, p, _finish_first)
@@ -3260,8 +3280,8 @@ func _pick_role(prof: int) -> void:
 	for o: Unit in cands:
 		var busy := not colony.is_free(o)
 		items.append({"looks": _looks(o), "name": _name_sex(o),
-			"info": "%s%s · %s · %s · навык %d%s" % ["ЗАНЯТ: " if busy else "", _family_text(o), colony.role_name(o).to_lower(), _rates_text(o, prof, task),
-				o.level(skill), _calling_text(o, task)],
+			"info": "Подходит на %d%% · %s · навык %d%s\n%s\n%s" % [roundi(scores[o] * 100), _rates_text(o, prof, task),
+				o.level(skill), _calling_text(o, task), _current_job_text(o), _family_text(o)],
 			"button": "Забрать" if busy else "Назначить", "style": "danger" if busy else "", "pick": func() -> void:
 				# Остаёмся в том же списке и на том же месте — можно назначить следующего.
 				colony.set_profession(o, prof, _finish_first)
@@ -3322,6 +3342,8 @@ func _tech_item(id: String) -> Dictionary:
 	return {"name": Research.tech_name(id), "desc": desc, "cost": int(r.cost(id)), "state": state,
 		"pick": func() -> void:
 			r.start(id)
+			colony.wake_idle()
+			hud.set_science_available(r.can_choose_next())
 			_show_science()}
 
 
@@ -3918,6 +3940,7 @@ func _update_status() -> void:
 	if want > 1.0 and _real_speed < want * 0.85:
 		where += " · ×%d → ×%.0f" % [roundi(want), maxf(1.0, _real_speed)]
 	hud.set_status(where)
+	hud.set_science_available(colony.research.can_choose_next())
 	var hungry := colony.starving_count()
 	hud.set_resources(colony.inventory, colony.units.size(), hungry, colony.power_made, colony.power_used,
 		colony.research.has("electricity"))
@@ -3974,6 +3997,10 @@ func _update_sky(delta := 0.0) -> void:
 	m.set_shader_parameter("alt_bottom", -bottom_y)
 	var light := colony.daylight()
 	m.set_shader_parameter("daylight", light)
+	var month := colony.calendar_month()
+	var earth := world.gen.planet_id == "earth"
+	m.set_shader_parameter("spring", smoothstep(1.7, 2.8, month) * (1.0 - smoothstep(4.3, 5.3, month)) if earth else 0.0)
+	m.set_shader_parameter("autumn", smoothstep(7.5, 8.8, month) * (1.0 - smoothstep(10.5, 11.4, month)) if earth else 0.0)
 	m.set_shader_parameter("winter", 1.0 if colony.is_winter() else 0.0)
 	m.set_shader_parameter("cam_x", world_view.origin.x + camera.position.x / ChunkView.TILE)
 	m.set_shader_parameter("view_w", get_viewport_rect().size.x / camera.zoom.x / ChunkView.TILE)
@@ -3996,6 +4023,6 @@ func _update_sky(delta := 0.0) -> void:
 	elif moving:
 		_sky_ground = lerpf(_sky_ground, low, 1.0 - exp(-delta * 8.0))
 	m.set_shader_parameter("ground_alt", -_sky_ground)
-	world_view.set_season(colony.is_winter(), colony.calendar_month())
+	world_view.set_season(colony.is_winter(), month)
 	# Ночью мир чуть темнее.
 	_night.color = Color(0.62, 0.66, 0.85).lerp(Color.WHITE, light)

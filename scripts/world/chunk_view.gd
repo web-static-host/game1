@@ -36,7 +36,7 @@ const FOG_HOT := Color(0.4, 0.22, 0.15)
 ## Задняя стенка выработки — тёплая тёмная.
 const BACK := Color(0.23, 0.16, 0.16)
 
-## Текстуры земли (assets/ground/, из art_src/ground/prepare.py): серая фактура почвы,
+## Текстуры земли (assets/ground/, из art_src/ground/prepare.py): серые фактуры,
 ## красим цветом породы. Средняя яркость текстуры — ROCK_MEAN, поэтому цвет делим на неё.
 const ROCK_MEAN := 0.7
 ## Период текстуры породы в пикселях мира; чанк (1024 px) — ровно 2 периода,
@@ -46,7 +46,7 @@ const ROCK_PERIOD := 512.0
 const EDGE_PERIOD := 1024.0 / 3.0
 const GRASS_LINE := 0.51
 const SNOW_LINE := 0.45
-## Фактура земли (assets/ground/fog.png): и неразведанная, и открытая порода — разным цветом.
+enum { FOG, ROCK_LAYERED, ROCK_FRACTURED, ROCK_GRAINED }
 static var _rock_tex: Array = []
 static var _grass_tex: Texture2D
 static var _snow_tex: Texture2D
@@ -76,7 +76,7 @@ func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
 	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if _rock_tex.is_empty():
-		for n in ["fog"]:
+		for n in ["fog", "rock_1", "rock_2", "rock_3"]:
 			_rock_tex.append(_load("res://assets/ground/%s.png" % n))
 		_grass_tex = _load("res://assets/ground/grass_edge.png")
 		_snow_tex = _load("res://assets/ground/snow_edge.png")
@@ -86,16 +86,16 @@ static func _load(path: String) -> Texture2D:
 	return load(path) if ResourceLoader.exists(path) else null
 
 
-## Какой текстурой рисовать породу m. Полосатые пласты автору не понравились — открытая порода
-## той же мягкой фактурой, что и неразведанная земля, только своим цветом.
-static func rock_tex_of(_m: int) -> int:
+## Мягкий грунт, осадочные пласты, трещиноватые и зернистые породы.
+static func rock_tex_of(m: int) -> int:
+	match m:
+		Mat.SANDSTONE, Mat.SHALE, Mat.GNEISS, Mat.COAL, Mat.GRAPHITE:
+			return ROCK_LAYERED
+		Mat.LIMESTONE, Mat.BASALT, Mat.ROCK_SALT, Mat.ICE, Mat.GYPSUM:
+			return ROCK_FRACTURED
+		Mat.SAND, Mat.GRAVEL, Mat.RUBBLE, Mat.GRANITE, Mat.KIMBERLITE, Mat.PERIDOTITE, Mat.SULFUR:
+			return ROCK_GRAINED
 	return FOG
-
-
-## Неразведанная земля («туман»): одна фактура на весь мир (assets/ground/fog.png),
-## не зависит от того, что внутри, — по ней ничего не угадать. Пока картинки нет — заливка.
-## Пласты пород рисуем только на открытой породе (кайма, выработки).
-const FOG := 0
 
 
 static func _tinted(col: Color) -> Color:
@@ -349,12 +349,13 @@ static func _corner_fill(r: Rect2, corner: Vector2i) -> PackedVector2Array:
 	return pts
 
 
-## Текстура клетки по тем же правилам, что и цвет в _solid_color (туман — без текстуры).
+## Неоткрытая земля на краю пещеры тоже сохраняет общую фактуру тумана.
 func _solid_tex(lx: int, ly: int) -> int:
 	var f := _flags_at(lx, ly)
 	if f < 0 or f & ChunkData.F_REVEALED == 0:
 		return FOG
-	return rock_tex_of(_mat_at(lx, ly))
+	var m := _mat_at(lx, ly)
+	return rock_tex_of(_ore_host(lx, ly) if Mat.is_ore(m) and m != Mat.OIL else m)
 
 
 func _draw_solid_cell(lx: int, ly: int, r: Rect2, m: int, v: float, x: int, y: int, surf: int) -> void:
@@ -661,6 +662,8 @@ func _draw_leafy(x: int, foot: Vector2, h: float, g: float) -> Vector2:
 	var lean := (WorldGen.hash01(x, 21, 0) - 0.5) * 8.0
 	var tw := 5.0 + 2.0 * g
 	var top := foot + Vector2(lean, -h * 0.72)
+	_b.draw_colored_polygon(PackedVector2Array([foot + Vector2(-tw * 1.65, 0), foot + Vector2(-tw, -h * 0.1),
+		foot + Vector2(tw * 0.8, -h * 0.1), foot + Vector2(tw * 1.65, 0)]), TRUNK_DARK)
 	_b.draw_colored_polygon(PackedVector2Array([foot + Vector2(-tw, 0), foot + Vector2(tw, 0),
 		top + Vector2(tw * 0.5, 0), top + Vector2(-tw * 0.5, 0)]), TRUNK)
 	_b.draw_line(foot + Vector2(-tw * 0.3, -4), top + Vector2(-tw * 0.2, 4), Color(1, 1, 1, 0.15), 2.0)
@@ -668,37 +671,46 @@ func _draw_leafy(x: int, foot: Vector2, h: float, g: float) -> Vector2:
 	var fol := foliage(x)
 	var leaves: float = fol[0]
 	var col: Color = fol[1]
-	# Ветки видны, пока листвы мало.
-	if leaves < 0.7:
-		var bc := Color(TRUNK_DARK, clampf((0.7 - leaves) * 2.5, 0.0, 1.0))
+	# Весной и зимой видны развилки кроны.
+	if leaves < 0.85:
+		var bc := Color(TRUNK_DARK, clampf((0.85 - leaves) * 2.0, 0.0, 1.0))
 		for k in 4:
 			var a := -PI * 0.5 + (k - 1.5) * 0.55 + (WorldGen.hash01(x, 90 + k, 0) - 0.5) * 0.3
 			var from := top + Vector2(0, r * 0.25 - k * 3.0)
 			var to := from + Vector2(cos(a), sin(a)) * r * (0.75 + WorldGen.hash01(x, 95 + k, 0) * 0.35)
 			_b.draw_line(from, to, bc, 3.0 if k % 3 == 0 else 2.0)
-			var tw2 := to + Vector2(cos(a - 0.6), sin(a - 0.6)) * r * 0.3
-			_b.draw_line(from.lerp(to, 0.6), tw2, bc, 1.5)
+			for side in [-1, 1]:
+				var fork := from.lerp(to, 0.5 if side < 0 else 0.72)
+				var twig := fork + Vector2.from_angle(a + side * 0.7) * r * 0.45
+				_b.draw_line(fork, twig, bc, 1.5)
 			if snow and leaves <= 0.01:
 				# Снег на ветках.
 				_b.draw_line(from + Vector2(0, -2), to + Vector2(0, -2), SNOW, 2.5)
 				_b.draw_circle(to + Vector2(0, -1.5), 2.2, SNOW)
 	if leaves > 0.01:
-		var parts := [[Vector2(-0.55, 0.15), 0.62], [Vector2(0.55, 0.2), 0.6], [Vector2(0.0, -0.4), 0.78], [Vector2(-0.25, 0.4), 0.55], [Vector2(0.3, 0.45), 0.55]]
-		var shown := clampi(ceili(leaves * parts.size()), 1, parts.size())
-		var k_r := 0.45 + 0.55 * leaves
-		for i in shown:
-			var p: Array = parts[i]
-			_b.draw_circle(top + (p[0] as Vector2) * r + Vector2(0, r * 0.14), r * float(p[1]) * k_r, col.darkened(0.28))
-		for i in shown:
-			var p: Array = parts[i]
-			_b.draw_circle(top + (p[0] as Vector2) * r, r * float(p[1]) * k_r, col)
-		for i in shown:
-			var p: Array = parts[i]
-			_b.draw_circle(top + (p[0] as Vector2) * r + Vector2(-0.2, -0.25) * r, r * float(p[1]) * k_r * 0.42, col.lightened(0.25))
+		var spread := Vector2(0.82, 1.23) if WorldGen.hash01(x, 81, 0) < 0.35 else Vector2(1.15, 0.92)
+		var clusters := [Vector2(-0.47, 0.16), Vector2(0.51, 0.23), Vector2(-0.06, -0.42),
+			Vector2(-0.61, -0.14), Vector2(0.35, -0.27), Vector2(0.14, 0.40)]
+		for i in clusters.size():
+			var amount := clampf(leaves * 1.6 - i * 0.115, 0.0, 1.0)
+			if amount <= 0.04:
+				continue
+			var center: Vector2 = top + clusters[i] * spread * r
+			var radius := r * (0.50 + 0.14 * WorldGen.hash01(x, 100 + i, 0)) * sqrt(amount)
+			var canopy := PackedVector2Array()
+			for j in 17:
+				var edge := 0.86 + 0.23 * WorldGen.hash01(x, 120 + i * 17 + j, 0)
+				canopy.append(center + Vector2.from_angle(TAU * j / 17.0) * spread * radius * edge)
+			var shade := col.darkened(0.27 - i * 0.035)
+			_b.draw_colored_polygon(canopy, shade)
+			var lit := PackedVector2Array()
+			for point in canopy:
+				lit.append(center.lerp(point, 0.80) + Vector2(-0.05, -0.15) * radius)
+			_b.draw_colored_polygon(lit, shade.lerp(col.lightened(0.15), 0.72))
 	return top + Vector2(0, -r)
 
 
-## Ёлка: ярусы-треугольники, светлый бок, зимой — снежные шапки.
+## Ёлка: ветвистые ярусы, светлый бок, зимой — снежные шапки.
 func _draw_spruce(x: int, foot: Vector2, h: float, g: float) -> Vector2:
 	var tw := 4.0 + 2.0 * g
 	_b.draw_colored_polygon(PackedVector2Array([foot + Vector2(-tw, 0), foot + Vector2(tw, 0),
@@ -712,11 +724,17 @@ func _draw_spruce(x: int, foot: Vector2, h: float, g: float) -> Vector2:
 		var ty := bottom - i * step
 		var hw := w * (1.0 - i * 0.24)
 		var apex := Vector2(foot.x, ty - step * 1.55)
-		var tri := PackedVector2Array([Vector2(foot.x - hw, ty), Vector2(foot.x + hw, ty), apex])
-		var sh := PackedVector2Array([Vector2(foot.x - hw, ty + 3), Vector2(foot.x + hw, ty + 3), apex + Vector2(0, 3)])
-		_b.draw_colored_polygon(sh, SPRUCE.darkened(0.35))
-		_b.draw_colored_polygon(tri, SPRUCE)
-		_b.draw_colored_polygon(PackedVector2Array([Vector2(foot.x - hw, ty), Vector2(foot.x - hw * 0.15, ty), apex]), SPRUCE_LIGHT)
+		var left := Vector2(foot.x - hw, ty)
+		var right := Vector2(foot.x + hw, ty)
+		var middle := Vector2(foot.x, ty + step * 0.16)
+		var outline := PackedVector2Array([apex, apex.lerp(left, 0.66) + Vector2(-hw * 0.12, 0),
+			apex.lerp(left, 0.68) + Vector2(hw * 0.08, step * 0.12), left, left.lerp(middle, 0.32),
+			middle, right.lerp(middle, 0.36), right,
+			apex.lerp(right, 0.72) + Vector2(-hw * 0.08, step * 0.12),
+			apex.lerp(right, 0.60) + Vector2(hw * 0.13, 0)])
+		_b.draw_colored_polygon(outline, SPRUCE.darkened(0.18 - i * 0.04))
+		_b.draw_colored_polygon(PackedVector2Array([apex, left.lerp(apex, 0.15), middle.lerp(apex, 0.10)]),
+			SPRUCE.lerp(SPRUCE_LIGHT, 0.58))
 		if snow:
 			# Снег лежит на ярусе сверху.
 			_b.draw_colored_polygon(PackedVector2Array([apex, apex.lerp(Vector2(foot.x - hw, ty), 0.45),

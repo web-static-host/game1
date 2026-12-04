@@ -24,7 +24,7 @@ func _draw() -> void:
 	draw_style_box(bg, Rect2(Vector2.ZERO, size))
 	var h := CreatureArt.height_of(body_w, looks)
 	var at := Vector2(size.x * 0.5, size.y * 0.5 + h * 0.5 + 4.0)
-	if not ModelSprites.draw_creature(self, "idle", at, body_w, looks):
+	if not ModelSprites.draw_creature(self, "portrait", at, body_w, looks):
 		CreatureArt.draw(self, at, body_w, looks, 1.0)
 	# Значки в углах: облучён — радиация (вверху справа), мутант — спираль ДНК цвета редкости
 	# (вверху слева), пол (внизу слева).

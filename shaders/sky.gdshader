@@ -10,6 +10,8 @@ uniform float alt_bottom = 0.0;
 uniform float daylight = 1.0;
 // Зимой небо бледное, горы и холмы светлее.
 uniform float winter = 0.0;
+uniform float spring = 0.0;
+uniform float autumn = 0.0;
 // Камера по x (в клетках), ширина экрана в клетках, высота земли у базы.
 uniform float cam_x = 0.0;
 uniform float view_w = 60.0;
@@ -79,7 +81,13 @@ vec4 layer_uv(float lx, float above, float tile_w, float base, float tile_h, flo
 }
 
 // Слой поверх цвета: дымка к горизонту, зимой светлее и бледнее.
-vec3 over(vec3 c, vec4 tex, float haze, vec3 horizon, inout float cover) {
+vec3 over(vec3 c, vec4 tex, float haze, float foliage, vec3 horizon, inout float cover) {
+	float lum = dot(tex.rgb, vec3(0.3, 0.59, 0.11));
+	float green = smoothstep(-0.02, 0.18, tex.g - tex.r);
+	vec3 buds = vec3(lum * 0.9 + 0.06, lum * 1.1 + 0.10, lum * 0.67 + 0.03);
+	vec3 leaves = vec3(lum * 1.25 + 0.16, lum * 0.78 + 0.07, lum * 0.42 + 0.025);
+	tex.rgb = mix(tex.rgb, buds, foliage * spring * green * 0.65);
+	tex.rgb = mix(tex.rgb, leaves, foliage * autumn * green * 0.90);
 	vec3 col = mix(tex.rgb, horizon, haze * haze_k);
 	float l = dot(col, vec3(0.3, 0.59, 0.11));
 	col = mix(col, mix(vec3(l), vec3(0.9, 0.93, 0.98), 0.55) * 1.08, winter * 0.75);
@@ -92,6 +100,10 @@ void fragment() {
 	float above = alt - ground_alt;
 	vec3 horizon = mix(vec3(0.72, 0.9, 1.0), vec3(0.88, 0.91, 0.95), winter);
 	vec3 low = mix(vec3(0.2, 0.6, 0.94), vec3(0.52, 0.64, 0.8), winter);
+	horizon = mix(horizon, vec3(0.83, 0.96, 0.95), spring);
+	horizon = mix(horizon, vec3(1.0, 0.84, 0.65), autumn);
+	low = mix(low, vec3(0.36, 0.70, 0.92), spring);
+	low = mix(low, vec3(0.50, 0.63, 0.80), autumn);
 	vec3 mid = vec3(0.2, 0.38, 0.78);
 	vec3 high = vec3(0.04, 0.07, 0.2);
 	vec3 space = vec3(0.0, 0.0, 0.02);
@@ -125,7 +137,7 @@ void fragment() {
 	vec2 dx = dFdx(g), dy = dFdy(g);
 	if (q.w > 0.0) {
 		tex = q.z < 0.5 ? textureGrad(mountains_1, q.xy, dx, dy) : textureGrad(mountains_2, q.xy, dx, dy);
-		c = over(c, tex, 0.12, horizon, cover);
+		c = over(c, tex, 0.12, 0.0, horizon, cover);
 	}
 
 	// Облака: слоты по 30 клеток, в слоте одно облако (или пусто), плывут.
@@ -146,7 +158,8 @@ void fragment() {
 				u = 1.0 - u;
 			}
 			tex = textureGrad(clouds, vec2((k + u) / 5.0, v), cdx, cdy);
-			c = over(c, tex, 0.0, horizon, cover);
+			tex.rgb = mix(tex.rgb, tex.rgb * vec3(1.0, 0.90, 0.79), autumn * 0.6);
+			c = over(c, tex, 0.0, 0.0, horizon, cover);
 		}
 	}
 
@@ -156,7 +169,7 @@ void fragment() {
 	dy = dFdy(g);
 	if (q.w > 0.0) {
 		tex = q.z < 0.5 ? textureGrad(forest_1, q.xy, dx, dy) : textureGrad(forest_2, q.xy, dx, dy);
-		c = over(c, tex, 0.3, horizon, cover);
+		c = over(c, tex, 0.3, 0.8, horizon, cover);
 	}
 
 	// Холмы: кусок 30 клеток, параллакс 0.45.
@@ -165,7 +178,7 @@ void fragment() {
 	dy = dFdy(g);
 	if (q.w > 0.0) {
 		tex = q.z < 0.5 ? textureGrad(hills_1, q.xy, dx, dy) : textureGrad(hills_2, q.xy, dx, dy);
-		c = over(c, tex, 0.0, horizon, cover);
+		c = over(c, tex, 0.0, 1.0, horizon, cover);
 	}
 
 	c *= tint;

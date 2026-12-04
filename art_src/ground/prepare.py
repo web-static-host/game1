@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', '..', 'assets', 'ground')
 EDGE = 0.12      # доля размера на перетекание при сшивке
 MEAN = 0.7       # средняя яркость текстуры породы (как в ChunkView.ROCK_MEAN)
-REL_STD = 0.12   # разброс яркости относительно среднего — полосы видны, но не пестрят
+REL_STD = 0.085  # разброс яркости относительно среднего — фактура видна без резких полос
 FOG_REL_STD = 0.06   # туман занимает почти весь экран — фактура вдвое мягче
 ROCK_SIZE = 512
 # Кромки: (файл, строки рисунка от–до, строка «линии земли» в исходнике).
@@ -61,8 +61,7 @@ def edge(name, y0, y1, line):
 
 if __name__ == '__main__':
     os.makedirs(OUT, exist_ok=True)
-    # rock_1..3 (полосатые пласты) в игре не используются — автору не понравились.
-    for n in ('fog',):
+    for n in ('fog', 'rock_1', 'rock_2', 'rock_3'):
         if os.path.exists(os.path.join(HERE, n + '.png')):
             rock(n)
     for e in EDGES:

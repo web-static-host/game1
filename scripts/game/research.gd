@@ -120,6 +120,15 @@ func available(id: String) -> bool:
 	return true
 
 
+func can_choose_next() -> bool:
+	if not current.is_empty():
+		return false
+	for id in TECHS:
+		if available(id):
+			return true
+	return false
+
+
 ## Начать (или продолжить) технологию; прежняя ставится на паузу со своими очками.
 func start(id: String) -> bool:
 	if not available(id):

@@ -145,6 +145,7 @@ const HAMMER_MID := [["UpperArm.R", "to", Vector3(1.45, 2.3, 0.25)], ["Forearm.R
 const HAMMER_DOWN := [["UpperArm.R", "to", Vector3(1.35, 1.6, 0.3)], ["Forearm.R", "to", Vector3(1.8, 1.3, 0.5)]]
 const POSES := {
 	"idle": {},
+	"portrait": {"front": true},
 	"blink": {"closed": true},
 	"walk0": {"gait": 0.0},
 	"walk1": {"gait": 0.125},
@@ -250,7 +251,7 @@ var _skins := {}
 ## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
 ## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
 const CACHE_DIR := "user://model_sheets"
-const CACHE_VER := "3"
+const CACHE_VER := "4"
 ## При подготовке дополнительных листов не задерживаем игровые кадры пачкой 3D-окон.
 const SHOTS_DURING_LOAD := 8
 const SHOTS_DURING_PLAY := 1
@@ -587,6 +588,7 @@ func _bake(key: String, attempt: int):
 			await get_tree().process_frame
 			prepared_at = Time.get_ticks_usec()
 		var pose: Dictionary = POSES[names[i]]
+		var front: bool = pose.get("front", false)
 		var tip_local = null
 		var vp := SubViewport.new()
 		vp.size = cell * ss
@@ -627,7 +629,7 @@ func _bake(key: String, attempt: int):
 				face_meshes[String(mi.name)] = mi
 		var model: Node3D = scene.instantiate()
 		vp.add_child(model)
-		model.rotation_degrees.y = YAW
+		model.rotation_degrees.y = 0.0 if front else YAW
 		var skel: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
 		var meshes := {}
 		for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -675,7 +677,7 @@ func _bake(key: String, attempt: int):
 						var prm := {"grow": FUR_LEN * k, "shell": k}
 						parts.append([_dup(body), _fx(4, false, Color(0.92, 0.92, 0.92), prm), _fx(4, true, Color(1, 1, 0), prm)])
 			"face":
-				var face := await _face_parts(model, face_meshes, int(p[1]), int(p[2]), closed, p[3] == "1", p[5] == "1", face_style)
+				var face := await _face_parts(model, face_meshes, int(p[1]), int(p[2]), closed, p[3] == "1", p[5] == "1", face_style, front)
 				parts.append_array(face[0])
 				eye_pts = face[1]
 				eye_r = face[2]
@@ -971,16 +973,16 @@ func _extra_fingers(skel: Skeleton3D, fingers: int) -> Array:
 ## грустный — рот перевёрнут (без зуба) и брови наклонены наоборот, как у рисованного.
 ## -> [части, центры глаз, радиус глаза].
 ## style 1 — лицо нового вида (_face1_parts).
-func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: bool, female: bool, sad: bool, style := 0) -> Array:
+func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: bool, female: bool, sad: bool, style := 0, front := false) -> Array:
 	if style == 1 or style >= 10:
 		var fs := style - 10
 		_cur_z = FACE1_Z if style < 10 else test_models[fs]["z"] if test_models.has(fs) else FACE_Z.get(fs, FACE1_Z)
 		_cur_tune = test_models[fs]["tune"] if style >= 10 and test_models.has(fs) else {}
 		# Лицо от позы не зависит (детали стоят в осях модели, не на костях): собираем один раз на
 		# лист, дальше — те же сетки в каждой позе (иначе сборка в каждой из 31 позы — секунды).
-		var ck := str([n, iris, closed, female, sad, _cur_z, _face1_cfg()])
+		var ck := str([n, iris, closed, female, sad, front, _cur_z, _face1_cfg()])
 		if not _face_cache.has(ck):
-			var built := await _face1_parts(model, n, iris, closed, female, sad)
+			var built := await _face1_parts(model, n, iris, closed, female, sad, front)
 			var specs := []
 			for pt in built[0]:
 				var mi: MeshInstance3D = pt[0]
@@ -1036,7 +1038,8 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 				sides = [1.0]
 			for sx: float in sides:
 				for k in [0.25, 0.6]:
-					parts.append([_copy(model, _lash(p, er, sx, k), Transform3D()), _lash_mat(), keep])
+					var from := p + Vector3(sx * cos(k) * er, sin(k) * er * 1.05, 0.03 * er / EYE_R)
+					parts.append([_copy(model, _lash(from, er, sx, k), Transform3D()), _lash_mat(), keep])
 	var my := (low - er - 0.06 * ART_W) if n > 0 else (EYE.y - 0.06 * ART_W)
 	var dy := my - MOUTH_Y
 	var ms := 1.0 if n > 0 else 1.47
@@ -1064,18 +1067,18 @@ func _face_parts(model: Node3D, meshes: Dictionary, n: int, iris: int, closed: b
 ## Лицо нового вида (FACE1): n глаз по раскладке рисованного, бровь над каждым, рот под нижним
 ## (без глаз — крупнее и выше), румянец по бокам. Закрытые глаза — веки цвета тела; у самки —
 ## ресницы; грустный — рот вверх дном без зубов, брови наклонены. -> [части, центры глаз, радиус].
-func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, sad: bool) -> Array:
+func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, sad: bool, portrait := false) -> Array:
 	var parts := []
 	var t: Dictionary = _face1_cfg()
 	var eye_y: float = t.get("eye_y", FACE1_EYE.y)
-	var sh: float = t.get("shift", 0.0)
-	var off := Vector2(sh + float(t.get("mouth_dx", 0.0)), 0.0)
+	var sh: float = 0.0 if portrait else t.get("shift", 0.0)
+	var off := Vector2.ZERO if portrait else Vector2(sh + float(t.get("mouth_dx", 0.0)), 0.0)
 	var lay := CreatureArt.eye_layout(Vector2.ZERO, float(t.get("er", FACE1_ER)) / 0.12, n)
 	var er: float = lay[1]
 	var keep := _flat(Color(1, 0, 0))
 	var pts := []
 	var ev: float = t.get("eye_v", 1.03)
-	var edx: float = t.get("eye_dx", 0.0)
+	var edx: float = 0.0 if portrait else t.get("eye_dx", 0.0)
 	# Сдвиг вбок подобран под один глаз: несколько глаз шире — их ставим ближе к середине.
 	if n > 1:
 		edx = -sh * 0.75
@@ -1097,11 +1100,22 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 		ball.radial_segments = 48
 		ball.rings = 24
 		var at := Vector3(c.x, c.y, front + er * (FACE1_EYE_OUT - FACE1_EYE_DEPTH))
-		var mi := _copy(model, ball, Transform3D(Basis.from_scale(Vector3(er, er * ev, er * FACE1_EYE_DEPTH)), at))
+		var axes := Vector3(er, er * ev, er * FACE1_EYE_DEPTH)
+		var mi := _copy(model, ball, Transform3D(Basis.from_scale(axes), at))
 		if closed:
 			parts.append([mi, _white(), _flat(Color(1, 1, 0))])
 		else:
-			parts.append([mi, _eye_mat(ic), keep])
+			parts.append([mi, _eye_mat(ic, portrait), keep])
+			if female:
+				for sx in [-1.0, 1.0]:
+					if n >= 2 and not is_zero_approx(s.x) and sx * s.x < 0.0:
+						continue
+					for k in [0.30, 0.63]:
+						# Корень ресницы чуть утоплен в переднюю поверхность эллипсоида глаза.
+						var rim_xy := Vector2(sx * cos(k), sin(k)) * 0.80
+						var root := Vector3(rim_xy.x, rim_xy.y, sqrt(1.0 - rim_xy.length_squared()))
+						var lash := _lash(at + axes * root * 0.99, er, sx, k)
+						parts.append([_copy(model, lash, Transform3D()), _lash_mat(), keep])
 		# Тень у основания глаза — тонкое кольцо цвета тела, темнее (красится цветом тела).
 		var ring := PackedVector2Array()
 		var hole := PackedVector2Array()
@@ -1113,16 +1127,6 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 			if not Geometry2D.is_polygon_clockwise(poly):
 				parts.append([_copy(model, await _sticker(poly, FACE1_LIFT * 0.5), Transform3D()), _paint(Color(0.62, 0.62, 0.62)), _flat(Color(1, 1, 0))])
 		parts.append_array(_brow1(model, c, er, sad))
-	if female and not closed:
-		for p: Vector3 in pts:
-			var sides := [-1.0, 1.0]
-			if pts.size() >= 2 and p.x < -0.01:
-				sides = [-1.0]
-			elif pts.size() >= 2 and p.x > 0.01:
-				sides = [1.0]
-			for sx: float in sides:
-				for k in [0.25, 0.6]:
-					parts.append([_copy(model, _lash(p, er, sx, k), Transform3D()), _lash_mat(), keep])
 	# Рот (как у прототипа): открытая улыбка — верх почти прямой, к середине чуть провисает, низ
 	# круглый, уголки скруглены; внутри тёмно-бордовый, сверху два крупных зуба, внизу слева
 	# красный язык; по краю — лёгкая тень цвета тела. У грустного — вверх дном, без зубов и языка.
@@ -1200,7 +1204,8 @@ func _face1_parts(model: Node3D, n: int, iris: int, closed: bool, female: bool, 
 	# (_blush_mat), поэтому лежат ровно по его поверхности и не выходят за край.
 	var blush := []
 	for sx in [-1.0, 1.0]:
-		var bx: float = sh + float(t.get("blush_dx", 0.0)) + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
+		var blush_mid := 0.0 if portrait else sh + float(t.get("blush_dx", 0.0))
+		var bx: float = blush_mid + float(sx) * maxf(float(t.get("blush_x", FACE1_BLUSH_X)) * ber, absf(_side_eye_x(lay[0], sx)) + ber * 1.15)
 		blush.append(Vector4(bx, eye_c.y - float(t.get("blush_drop", FACE1_BLUSH_DROP)) * ber,
 			FACE1_BLUSH_R, FACE1_BLUSH_R * float(t.get("blush_v", 1.0))))
 	return [parts, pts, er, blush]
@@ -1385,8 +1390,8 @@ func _paint_vc(rough := 0.6, flat := false) -> StandardMaterial3D:
 
 ## Глаз нового вида: белый блестящий шар, радужка (светлее к центру, тёмный ободок), зрачок и
 ## блик — по направлению на шаре (в осях самого шара), чётко при любом размере.
-func _eye_mat(iris: Color) -> ShaderMaterial:
-	var key := "eye" + iris.to_html()
+func _eye_mat(iris: Color, portrait := false) -> ShaderMaterial:
+	var key := "eye" + iris.to_html() + ("_front" if portrait else "")
 	if not _shaders.has(key):
 		var sh: Shader = _shaders.get("eye_shader")
 		if sh == null:
@@ -1396,7 +1401,7 @@ func _eye_mat(iris: Color) -> ShaderMaterial:
 		var m := ShaderMaterial.new()
 		m.shader = sh
 		m.set_shader_parameter("iris_col", iris)
-		m.set_shader_parameter("gaze", FACE1_GAZE)
+		m.set_shader_parameter("gaze", Vector3.BACK if portrait else FACE1_GAZE)
 		m.set_shader_parameter("iris_r", FACE1_IRIS_R)
 		m.set_shader_parameter("pupil_r", FACE1_PUPIL_R)
 		_shaders[key] = m
@@ -1448,8 +1453,7 @@ static func _is_new_rig(path: String) -> bool:
 
 
 ## Ресница у внешнего уголка глаза p (радиус er): короткая, загнута наружу, как у рисованной самки.
-static func _lash(p: Vector3, er: float, sx: float, k: float) -> ArrayMesh:
-	var from := p + Vector3(sx * cos(k) * er, sin(k) * er * 1.05, 0.03 * er / EYE_R)
+static func _lash(from: Vector3, er: float, sx: float, k: float) -> ArrayMesh:
 	var dir := Vector3(sx * 0.9, 0.55 + k * 0.5, 0.0).normalized()
 	var tip := from + dir * er * 0.42
 	var c1 := from + dir * er * 0.2
