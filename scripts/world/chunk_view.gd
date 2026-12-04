@@ -48,6 +48,7 @@ const GRASS_LINE := 0.51
 const SNOW_LINE := 0.45
 enum { FOG, ROCK_LAYERED, ROCK_FRACTURED, ROCK_GRAINED }
 static var _rock_tex: Array = []
+static var _ground_textures := {}
 static var _grass_tex: Texture2D
 static var _snow_tex: Texture2D
 
@@ -77,7 +78,10 @@ func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	if _rock_tex.is_empty():
 		for n in ["fog", "rock_1", "rock_2", "rock_3"]:
-			_rock_tex.append(_load("res://assets/ground/%s.png" % n))
+			var tex := _load("res://assets/ground/%s.png" % n)
+			_rock_tex.append(tex)
+			if tex != null:
+				_ground_textures[tex] = true
 		_grass_tex = _load("res://assets/ground/grass_edge.png")
 		_snow_tex = _load("res://assets/ground/snow_edge.png")
 
@@ -98,10 +102,6 @@ static func rock_tex_of(m: int) -> int:
 	return FOG
 
 
-static func _tinted(col: Color) -> Color:
-	return Color(col.r / ROCK_MEAN, col.g / ROCK_MEAN, col.b / ROCK_MEAN, col.a)
-
-
 ## Клетка (или её часть) земли текстурой ti, подкрашенной в col. Нет картинки — заливка.
 func _fill_rect(r: Rect2, col: Color, ti: int) -> void:
 	var t: Texture2D = _rock_tex[ti] if ti >= 0 and ti < _rock_tex.size() else null
@@ -110,7 +110,7 @@ func _fill_rect(r: Rect2, col: Color, ti: int) -> void:
 		return
 	var k := t.get_width() / ROCK_PERIOD
 	var src := Rect2(fposmod(r.position.x, ROCK_PERIOD) * k, fposmod(r.position.y, ROCK_PERIOD) * k, r.size.x * k, r.size.y * k)
-	# Усиление цвета (_tinted) — множителем всей сетки (MeshBatch.fog_modulate).
+	# Поправку на среднюю яркость даём множителем всей сетки.
 	_b.draw_texture_rect_region(t, r, src, col)
 
 
@@ -228,8 +228,8 @@ func _draw_part(i: int) -> void:
 		return
 	_b = _part_b[i]
 	_b.clear()
-	_b.fog = _rock_tex[FOG] if not _rock_tex.is_empty() else null
-	_b.fog_modulate = Color(1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0)
+	_b.ground_textures = _ground_textures
+	_b.ground_modulate = Color(1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0)
 	_b.layer = 0
 	_draw_cells((i & 1) * PART, (i >> 1) * PART)
 	# Сетки держим, пока четверть не перерисуют: без ссылки они освободятся до отрисовки.

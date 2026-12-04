@@ -6,14 +6,14 @@ extends RefCounted
 ## несколько готовых сеток, которые собираются только при изменении куска.
 ##
 ## Порядок: сначала слой (layer: вода −1, порода 0, деревья 1), внутри слоя — сначала
-## текстура земли (fog), потом без текстуры, потом прочие текстуры (кромка травы); внутри
+## текстуры земли, потом без текстуры, потом прочие текстуры (кромка травы); внутри
 ## группы — в порядке рисования.
 
 var layer := 0
-var fog: Texture2D
-## Множитель цвета для группы с текстурой fog (цвета вершин хранятся в 8 битах и ярче 1 не
+var ground_textures := {}
+## Множитель цвета для земли (цвета вершин хранятся в 8 битах и ярче 1 не
 ## бывают, а земля подкрашивается с усилением — его даём всей сетке).
-var fog_modulate := Color(1, 1, 1, 1)
+var ground_modulate := Color.WHITE
 ## Строгий порядок (слой построек: мебель-картинки перекрывают и перекрываются фигурами) —
 ## новая группа на каждую смену текстуры, без перестановок.
 var strict := false
@@ -57,7 +57,7 @@ func _group(tex: Texture2D) -> Array:
 		var sg := [PackedVector2Array(), PackedColorArray(), PackedVector2Array(), tex, _order.size()]
 		_order.append(sg)
 		return sg
-	var rank := 1 if tex == null else (0 if tex == fog else 2)
+	var rank := 1 if tex == null else (0 if ground_textures.has(tex) else 2)
 	var key := [layer, rank, tex]
 	var g = _groups.get(key)
 	if g == null:
@@ -267,5 +267,6 @@ func build() -> Array:
 		arrays[Mesh.ARRAY_TEX_UV] = g[2]
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		out.append([mesh, g[3], fog_modulate if g[3] == fog and fog != null else Color(1, 1, 1, 1), int(g[4])])
+		var modulate := ground_modulate if ground_textures.has(g[3]) else Color.WHITE
+		out.append([mesh, g[3], modulate, int(g[4])])
 	return out
