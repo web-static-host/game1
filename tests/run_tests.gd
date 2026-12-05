@@ -1823,6 +1823,18 @@ func test_environment_art() -> void:
 	var young := ChunkView.tree_height(ground, 0, 0.05)
 	var middle := ChunkView.tree_height(ground, 0, 0.5)
 	check(young < middle and middle < ChunkView.tree_height(ground, 0, 1.0), "дерево плавно набирает высоту")
+	var foot := Vector2(18, 220)
+	for planet_id in ["earth", "venus"]:
+		var species := "oak_summer" if planet_id == "earth" else "venus_jelly"
+		var limit := ChunkView.EARTH_CROWN_LIMIT if planet_id == "earth" else ChunkView.VENUS_CROWN_LIMIT
+		var sprite := load("res://assets/nature/%s.png" % species) as Texture2D
+		var adult := ChunkView._tree_bounds(sprite, foot, ChunkView.TILE * 7.0, limit)
+		var sapling := ChunkView._tree_bounds(sprite, foot, ChunkView.TILE * 3.5, limit * 0.5)
+		check(is_equal_approx(adult.size.aspect(), sprite.get_size().aspect())
+			and is_equal_approx(adult.get_center().x, foot.x) and is_equal_approx(adult.end.y, foot.y),
+			"дерево на планете %s сохраняет пропорции и опирается на ту же точку" % planet_id)
+		check(adult.size.x <= limit + 0.001 and sapling.size.is_equal_approx(adult.size * 0.5),
+			"дерево на планете %s равномерно растёт в пределах ширины кроны" % planet_id)
 	var tile := ChunkView.TILE
 	var local := Rect2(Vector2.ZERO, Vector2.ONE * tile)
 	var chunk_px := ChunkData.SIZE * tile

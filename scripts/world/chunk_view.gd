@@ -670,6 +670,8 @@ const DECIDUOUS := ["oak", "birch", "willow", "maple", "poplar"]
 const VENUS_TREES := ["venus_spiral", "venus_candelabra", "venus_coral", "venus_jelly"]
 const SEASON_ART := ["spring", "summer", "autumn", "winter"]
 const BUSH_ART := ["bush_spring", "bush_summer", "bush_autumn", "bush_winter"]
+const EARTH_CROWN_LIMIT := 2.85 * TILE
+const VENUS_CROWN_LIMIT := 2.55 * TILE
 
 
 static func tree_species(gen: WorldGen, x: int) -> String:
@@ -682,7 +684,11 @@ static func tree_species(gen: WorldGen, x: int) -> String:
 
 
 static func tree_height(gen: WorldGen, x: int, growth: float) -> float:
-	return gen.tree_height(x) * TILE * lerpf(0.11, 1.0, pow(clampf(growth, 0.0, 1.0), 0.82))
+	return gen.tree_height(x) * TILE * _tree_growth_scale(growth)
+
+
+static func _tree_growth_scale(growth: float) -> float:
+	return lerpf(0.11, 1.0, pow(clampf(growth, 0.0, 1.0), 0.82))
 
 
 static func _mature_tree(species: String) -> String:
@@ -704,10 +710,20 @@ static func _nature_bounds(tex: Texture2D, foot: Vector2, height: float) -> Rect
 	return Rect2(foot.x - width * 0.5, foot.y - height, width, height)
 
 
+## Крона и ствол растут в одном масштабе по обеим осям. Ограничение берём
+## и для высоты, чтобы широкие спрайты сохраняли пропорции возле соседей.
+static func _tree_bounds(tex: Texture2D, foot: Vector2, height: float, width_limit: float) -> Rect2:
+	var size := tex.get_size()
+	size *= minf(height / size.y, width_limit / size.x)
+	return Rect2(foot - Vector2(size.x * 0.5, size.y), size)
+
+
 ## Саженец, молодое дерево и взрослая крона сменяют друг друга по мере роста.
 static func draw_young_tree(canvas: CanvasItem, gen: WorldGen, x: int, foot: Vector2, growth: float, marked: bool) -> void:
 	var species := tree_species(gen, x)
-	var height := tree_height(gen, x, growth)
+	var scale_factor := _tree_growth_scale(growth)
+	var height := gen.tree_height(x) * TILE * scale_factor
+	var width_limit := (VENUS_CROWN_LIMIT if gen.planet_id == "venus" else EARTH_CROWN_LIMIT) * scale_factor
 	var juvenile := "young_" + species
 	if gen.planet_id == "earth":
 		if snow:
@@ -716,23 +732,27 @@ static func draw_young_tree(canvas: CanvasItem, gen: WorldGen, x: int, foot: Vec
 			juvenile = "young_autumn"
 	var to_juvenile := smoothstep(0.055, 0.20, growth)
 	var to_mature := smoothstep(0.36, 0.72, growth)
+	var crown := 0.0
 	if to_juvenile < 1.0:
 		var seedling := "young_venus_sprout" if gen.planet_id == "venus" else "young_sprout"
 		if snow and gen.planet_id == "earth":
 			seedling = juvenile
-		_draw_tree_stage(canvas, seedling, foot, height, 1.0 - to_juvenile)
-	_draw_tree_stage(canvas, juvenile, foot, height, to_juvenile * (1.0 - to_mature))
-	_draw_tree_stage(canvas, _mature_tree(species), foot, height, to_mature)
+		crown += _draw_tree_stage(canvas, seedling, foot, height, width_limit, 1.0 - to_juvenile)
+	crown += _draw_tree_stage(canvas, juvenile, foot, height, width_limit, to_juvenile * (1.0 - to_mature))
+	crown += _draw_tree_stage(canvas, _mature_tree(species), foot, height, width_limit, to_mature)
 	if marked:
-		_draw_mark(canvas, foot - Vector2(0, height + TILE * 0.48))
+		_draw_mark(canvas, foot - Vector2(0, crown + TILE * 0.48))
 
 
-static func _draw_tree_stage(canvas: CanvasItem, pic: String, foot: Vector2, height: float, alpha: float) -> void:
+static func _draw_tree_stage(canvas: CanvasItem, pic: String, foot: Vector2, height: float, width_limit: float, alpha: float) -> float:
 	if alpha <= 0.0:
-		return
+		return 0.0
 	var tex := _nature_picture(pic)
 	if tex != null:
-		canvas.draw_texture_rect(tex, _nature_bounds(tex, foot, height), false, Color(1.0, 1.0, 1.0, alpha))
+		var bounds := _tree_bounds(tex, foot, height, width_limit)
+		canvas.draw_texture_rect(tex, bounds, false, Color(1.0, 1.0, 1.0, alpha))
+		return bounds.size.y * alpha
+	return 0.0
 
 
 static func nature_season(month: float) -> int:
@@ -765,14 +785,18 @@ func _draw_feature(f: int, x: int, foot: Vector2) -> void:
 	var tex := _nature_picture(pic)
 	if tex == null:
 		return
-	var r := _nature_bounds(tex, foot, height)
+	var r: Rect2
+	if f == WorldGen.FEATURE_TREE:
+		r = _tree_bounds(tex, foot, height, VENUS_CROWN_LIMIT if gen.planet_id == "venus" else EARTH_CROWN_LIMIT)
+	else:
+		r = _nature_bounds(tex, foot, height)
 	_b.layer = 1
 	_b.draw_texture_rect(tex, r)
 	_b.layer = 2
 	if f == WorldGen.FEATURE_BUSH:
 		_draw_berries(x, r)
 	if world.feature_marks.has(x):
-		_draw_mark(_b, foot - Vector2(0, height + TILE * 0.48))
+		_draw_mark(_b, foot - Vector2(0, r.size.y + TILE * 0.48))
 	_b.layer = 1
 
 

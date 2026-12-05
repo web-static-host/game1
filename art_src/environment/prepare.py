@@ -28,12 +28,13 @@ PLANETS_2 = ("saturn", "uranus", "neptune")
 
 def split_grid(image, side, index, inset=0):
     width, height = image.size
-    x, y = index % side, index // side
+    columns, rows = (side, side) if isinstance(side, int) else side
+    x, y = index % columns, index // columns
     return image.crop((
-        round(width * x / side) + inset,
-        round(height * y / side) + inset,
-        round(width * (x + 1) / side) - inset,
-        round(height * (y + 1) / side) - inset,
+        round(width * x / columns) + inset,
+        round(height * y / rows) + inset,
+        round(width * (x + 1) / columns) - inset,
+        round(height * (y + 1) / rows) - inset,
     ))
 
 
