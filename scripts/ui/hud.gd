@@ -376,9 +376,8 @@ func set_resources(inventory: Dictionary, people: int, hungry := 0, power_made :
 	var help := PanelContainer.new()
 	help.add_theme_stylebox_override("panel", _box(Color(1, 1, 1, 0.16), 14, 2))
 	help.custom_minimum_size = Vector2(30, 28)
-	var q := _label("?", 20, Color.WHITE)
-	q.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	help.add_child(q)
+	help.tooltip_text = "Справочник ресурсов"
+	help.add_child(IconView.make("", 24, "help"))
 	help.mouse_filter = Control.MOUSE_FILTER_STOP
 	help.gui_input.connect(func(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
@@ -419,8 +418,7 @@ func _chip_plain(glyph: String, text: String, col: Color) -> HBoxContainer:
 	var item := HBoxContainer.new()
 	item.add_theme_constant_override("separation", 4)
 	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Гаврик и молния — картинками, если они есть; иначе значок кодом в цвет текста.
-	item.add_child(IconView.make(glyph, 24) if ResIcon.texture(glyph) != null else IconView.make("", 22, glyph, col))
+	item.add_child(IconView.make("", 24, glyph))
 	item.add_child(_label(text, 19, col))
 	return item
 
@@ -506,7 +504,7 @@ func _build_bottom(box: VBoxContainer) -> void:
 	var people := IconButton.make("people", "Гаврики")
 	people.pressed.connect(func() -> void: people_pressed.emit())
 	bar.add_child(people)
-	var objects := IconButton.make("room", "Постройки")
+	var objects := IconButton.make("objects", "Постройки")
 	objects.pressed.connect(func() -> void: objects_pressed.emit())
 	_objects_btn = objects
 	bar.add_child(objects)
@@ -653,7 +651,10 @@ func _pick_tool(mode: int, glyph: String, caption: String) -> void:
 func set_build_rooms(items: Array, locks: Dictionary = {}) -> void:
 	_tool_lock = locks
 	for m in _tool_btns:
-		(_tool_btns[m] as Control).modulate = Color(1, 1, 1, 0.4) if not str(locks.get(m, "")).is_empty() else Color.WHITE
+		var b: IconButton = _tool_btns[m]
+		var locked := not str(locks.get(m, "")).is_empty()
+		b.modulate = Color(1, 1, 1, 0.74) if locked else Color.WHITE
+		b.set_badge("lock" if locked else "")
 	for c in _room_grid.get_children():
 		_room_grid.remove_child(c)
 		c.queue_free()
@@ -682,8 +683,16 @@ func set_build_rooms(items: Array, locks: Dictionary = {}) -> void:
 			pic = IconView.make("", 44, it.get("glyph", "room"), Color.WHITE)
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		pic.modulate = Color.WHITE if ok else Color(0.4, 0.4, 0.45, 0.8)
+		pic.modulate = Color.WHITE if ok else Color(0.66, 0.66, 0.71, 0.9)
 		v.add_child(pic)
+		if not ok:
+			var lock := IconView.make("", 19, "lock")
+			lock.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			lock.offset_left = -23
+			lock.offset_top = 3
+			lock.offset_right = -4
+			lock.offset_bottom = 22
+			b.add_child(lock)
 		# Слово длиннее плитки («Обогатительная») — шрифт мельче, без переноса посреди слова.
 		var lfs := 13
 		for word in String(it["name"]).replace("-", "- ").split(" "):
@@ -867,6 +876,7 @@ func _build_hint() -> void:
 	panel.add_child(_hint)
 	_hint_cancel = Button.new()
 	_hint_cancel.text = "Отмена"
+	UiIcon.set_button(_hint_cancel, "close", 22)
 	_hint_cancel.focus_mode = Control.FOCUS_NONE
 	_hint_cancel.custom_minimum_size = Vector2(120, 48)
 	_hint_cancel.pressed.connect(func() -> void:
@@ -952,6 +962,7 @@ func _build_panel() -> void:
 	title_row.add_child(_title)
 	_desc_btn = Button.new()
 	_desc_btn.text = "Описание"
+	UiIcon.set_button(_desc_btn, "info", 22)
 	_desc_btn.focus_mode = Control.FOCUS_NONE
 	_desc_btn.custom_minimum_size = Vector2(0, 40)
 	_desc_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1220,7 +1231,7 @@ var _room_desc_sections: Array = []
 
 
 ## Описание — по разделам, внутри — пунктами по предложению (не сплошной текст).
-const DESC_SECTIONS := [["Назначение", "room"], ["Как работает", "build"], ["Свет", "power"], ["Материал стен", "store"]]
+const DESC_SECTIONS := [["Назначение", "room"], ["Как работает", "build"], ["Свет", "lamp"], ["Материал стен", "blueprint"]]
 
 
 func _desc_section(t: String, first: bool) -> String:
@@ -1376,7 +1387,7 @@ func _fill_rows(spec: Dictionary) -> void:
 		elif t == "progress" and label == "Нагрузка":
 			tiles.append(["room", "Нагрузка", row])
 		elif t == "progress" and label == "Готовое в ящиках":
-			tiles.push_front(["store", "Склад", row])
+			tiles.push_front(["storage", "Склад", row])
 		elif t == "progress" and not tiles.any(func(x: Array) -> bool: return x[0] == "build"):
 			tiles.push_front(["build", {"Производство": "Цикл"}.get(label, label), row])
 		elif t == "chips" and not row.has("label") and conds.is_empty():
@@ -1611,7 +1622,7 @@ func _room_tile(glyph: String, title: String, row: Dictionary) -> Control:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 6)
 	v.add_child(h)
-	h.add_child(IconView.make("", 22, "room" if glyph == "store" else glyph, Color(0.75, 0.95, 0.95)))
+	h.add_child(IconView.make("", 22, glyph))
 	var tl := _label(title, 15, Color.WHITE)
 	tl.clip_text = true
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1746,10 +1757,7 @@ func _build_room_workers(room: Dictionary) -> void:
 		h.add_theme_constant_override("separation", 12)
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(h)
-		var plus := _label("+", 30, Color(1, 1, 1, 0.8))
-		plus.custom_minimum_size = Vector2(46, 0)
-		plus.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		h.add_child(plus)
+		h.add_child(IconView.make("", 42, "assign"))
 		var tv := VBoxContainer.new()
 		tv.add_theme_constant_override("separation", -2)
 		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1801,9 +1809,14 @@ func _room_worker(w: Dictionary) -> Control:
 	st.add_child(sl)
 	rv.add_child(st)
 	if w.has("pct"):
-		var pct := _label("⚡ %d%%" % int(w["pct"]), 16, Color(1, 0.85, 0.35))
+		var fitness := HBoxContainer.new()
+		fitness.alignment = BoxContainer.ALIGNMENT_END
+		fitness.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fitness.add_child(IconView.make("", 16, "power"))
+		var pct := _label("%d%%" % int(w["pct"]), 16, Color(1, 0.85, 0.35))
 		pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		rv.add_child(pct)
+		fitness.add_child(pct)
+		rv.add_child(fitness)
 	var cb: Callable = w.get("open", Callable())
 	if cb.is_valid():
 		b.pressed.connect(cb)
@@ -1830,10 +1843,6 @@ func _fit_actions_row() -> void:
 
 ## Кнопка действия карточки: значок по смыслу, цвет — зелёный «Назначить», красный «Снести»…
 const ACCENT_DOT := Color(1.0, 0.62, 0.2)
-const ACTION_ICONS := [["Изменить", "build"], ["Отменить", "close"], ["Снять с работы", "close"], ["Остановить", "close"], ["Пауза", "speed"],
-	["Продолжить", "speed"], ["Снять приоритет", "warning"], ["Разобрать завал", "mine"], ["Отправить", "look"], ["Работа", "build"], ["Родословная", "people"], ["Гаврики", "people"], ["Продлить", "bridge"], ["Сверлить", "build"], ["Назначить", "people"], ["Обустроить", "build"], ["Сдвинуть", "bridge"], ["Свет", "power"],
-	["Включить свет", "power"], ["Выключить свет", "power"], ["Перестроить", "room"], ["Снести", "close"], ["Ремонт", "repair"],
-	["Пауза", "speed"], ["Продолжить", "speed"], ["Приоритет", "warning"], ["Собрать ракету", "rocket"], ["Запустить", "rocket"]]
 func _action_button(a: Array) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(0, 58)
@@ -1850,12 +1859,7 @@ func _action_button(a: Array) -> Button:
 	elif style == "primary":
 		b.add_theme_stylebox_override("normal", btn_box(ACCENT))
 		b.add_theme_stylebox_override("hover", btn_box(ACCENT))
-	var glyph := ""
-	if _room_mode:
-		for ai in ACTION_ICONS:
-			if text.begins_with(ai[0]):
-				glyph = ai[1]
-				break
+	var glyph := UiIcon.action(text)
 	if glyph.is_empty():
 		b.text = text
 		return b
@@ -2045,7 +2049,8 @@ func _build_select(st: Dictionary) -> void:
 	_controls.add_child(row)
 	row.add_child(_label(st["label"], 18, Color.WHITE))
 	var b := Button.new()
-	b.text = "%s  ▾" % st["text"]
+	b.text = st["text"]
+	UiIcon.set_button(b, "chevron_down", 24, true)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 52)
@@ -2067,6 +2072,7 @@ func _build_checks(st: Dictionary) -> void:
 		b.toggle_mode = true
 		b.text = item[1]
 		b.button_pressed = item[2]
+		UiIcon.set_toggle(b)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(0, 46)
 		b.add_theme_font_size_override("font_size", 18)
@@ -2117,6 +2123,7 @@ func _build_people(st: Dictionary) -> void:
 			continue
 		var b := Button.new()
 		b.text = item["button"]
+		UiIcon.set_button(b, UiIcon.action(b.text), 24)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(150, 50)
 		b.add_theme_font_size_override("font_size", 18)
@@ -2171,6 +2178,7 @@ func _build_techs(st: Dictionary) -> void:
 			_:
 				b.text = "Недоступно"
 				b.disabled = true
+		UiIcon.set_button(b, UiIcon.action(b.text), 24)
 		row.add_child(b)
 
 
@@ -2224,18 +2232,18 @@ func _build_store(st: Dictionary) -> void:
 		inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
 		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(inner)
-		for c: Control in [IconView.make("", 26, "check" if on else "check_off", Color.WHITE if on else MUTED),
-				IconView.make(key, 28), _label(Mat.resource_name(key), 18, Color.WHITE if on else MUTED)]:
+		var checked := IconView.make("", 26, "check" if on else "check_off")
+		b.toggled.connect(func(v: bool) -> void:
+			checked.glyph = "check" if v else "check_off"
+			checked.queue_redraw())
+		for c: Control in [checked, IconView.make(key, 28), _label(Mat.resource_name(key), 18, Color.WHITE if on else MUTED)]:
 			c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			inner.add_child(c)
 		b.custom_minimum_size.x = 30 + 26 + 28 + 16 + 12 * Mat.resource_name(key).length()
 		row.add_child(b)
 		# «?» — где искать этот ресурс.
-		var hint := Button.new()
-		hint.text = "?"
-		hint.focus_mode = Control.FOCUS_NONE
-		hint.custom_minimum_size = Vector2(50, 50)
+		var hint := UiIcon.icon_button("help", "Где искать ресурс", 50, 50)
 		hint.pressed.connect(func() -> void: show_message(Mat.resource_name(key), ResourceHints.text(key)))
 		row.add_child(hint)
 		if not on:
@@ -2329,14 +2337,10 @@ func _stepper_widgets(row: HBoxContainer, start: int, lo: int, hi: int, step: in
 	var value := _label("", 22 if not options.is_empty() else 26, Color.WHITE)
 	value.custom_minimum_size = Vector2(160 if not options.is_empty() else 64, 0)
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var minus := Button.new()
-	minus.text = "−" if options.is_empty() else "<"
-	minus.custom_minimum_size = Vector2(64, 50)
-	minus.focus_mode = Control.FOCUS_NONE
-	var plus := Button.new()
-	plus.text = "+" if options.is_empty() else ">"
-	plus.custom_minimum_size = Vector2(64, 50)
-	plus.focus_mode = Control.FOCUS_NONE
+	var minus := UiIcon.icon_button("minus" if options.is_empty() else "chevron_left",
+		"Уменьшить" if options.is_empty() else "Предыдущий вариант", 64, 50)
+	var plus := UiIcon.icon_button("plus" if options.is_empty() else "chevron_right",
+		"Увеличить" if options.is_empty() else "Следующий вариант", 64, 50)
 	row.add_child(minus)
 	row.add_child(value)
 	row.add_child(plus)
@@ -2655,6 +2659,7 @@ func show_family_tree(spec: Dictionary) -> void:
 	for a in spec.get("actions", []):
 		var b := Button.new()
 		b.text = a[0]
+		UiIcon.set_button(b, UiIcon.action(b.text), 25)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(0, 52)
 		b.add_theme_font_size_override("font_size", 18)
@@ -2666,15 +2671,11 @@ func show_family_tree(spec: Dictionary) -> void:
 		b.pressed.connect(func() -> void: cb.call())
 		acts.add_child(b)
 	# Масштаб: всё дерево целиком — «−», крупнее — «+».
-	for z in [["−", 0.8], ["+", 1.25]]:
-		var zb := Button.new()
-		zb.text = z[0]
-		zb.focus_mode = Control.FOCUS_NONE
-		zb.custom_minimum_size = Vector2(60, 52)
-		zb.add_theme_font_size_override("font_size", 24)
+	for z in [["zoom_out", "Уменьшить", 0.8], ["zoom_in", "Увеличить", 1.25]]:
+		var zb := UiIcon.icon_button(z[0], z[1], 60, 52, 34)
 		zb.add_theme_stylebox_override("normal", btn_box(Color(0.36, 0.4, 0.5)))
 		zb.add_theme_stylebox_override("pressed", btn_box(Color(0.36, 0.4, 0.5), true))
-		var f: float = z[1]
+		var f: float = z[2]
 		zb.pressed.connect(func() -> void: _zoom_family(f))
 		acts.add_child(zb)
 	_tree_rows.add_child(acts)
@@ -3265,6 +3266,7 @@ func _fill_tree_detail() -> void:
 		_:
 			b.text = "Недоступно"
 			b.disabled = true
+	UiIcon.set_button(b, "flask" if sel["state"] == "available" else UiIcon.action(b.text), 26)
 	_tree_detail.add_child(b)
 
 
@@ -3556,31 +3558,16 @@ func menu_open() -> bool:
 	return _menu.visible or _sub.visible
 
 
-## Значки кнопок меню и окон из него.
-const MENU_ICONS := {"Продолжить": "speed", "Сохранить": "check", "Загрузить": "menu", "Настройки": "build",
-	"Ресурсы: где искать": "look", "Сохранение в файл": "room", "Выйти в меню": "close", "Назад": "close",
-	"Отмена": "close", "Новое сохранение": "check", "Отлично": "check"}
-
-
-## Кнопка меню: значок слева от текста (если есть), текст по центру.
+## Кнопка меню: значок рядом с подписью.
 func _menu_button(parent: Control, text: String) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(0, 60)
 	b.focus_mode = Control.FOCUS_NONE
-	var glyph: String = MENU_ICONS.get(text, "")
-	if glyph.is_empty():
-		b.text = text
-	else:
-		var h := HBoxContainer.new()
-		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		h.alignment = BoxContainer.ALIGNMENT_CENTER
-		h.add_theme_constant_override("separation", 10)
-		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b.add_child(h)
-		h.add_child(IconView.make("", 24, glyph, Color.WHITE))
-		var l := _label(text, 20, Color.WHITE)
-		h.add_child(l)
-		b.set_meta("label", l)
+	b.text = text
+	var glyph := UiIcon.action(text)
+	if not glyph.is_empty():
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		UiIcon.set_button(b, glyph, 32)
 	parent.add_child(b)
 	return b
 
@@ -3737,6 +3724,7 @@ func show_list(spec: Dictionary, start_tab := -1) -> void:
 	if not desc.is_empty():
 		var db := Button.new()
 		db.text = "Описание"
+		UiIcon.set_button(db, "info", 22)
 		db.focus_mode = Control.FOCUS_NONE
 		db.custom_minimum_size = Vector2(0, 40)
 		db.add_theme_font_size_override("font_size", 17)
@@ -3789,6 +3777,7 @@ func show_list(spec: Dictionary, start_tab := -1) -> void:
 			fb.text = f[1]
 			fb.toggle_mode = true
 			fb.button_pressed = f[2]
+			UiIcon.set_toggle(fb, 19)
 			fb.focus_mode = Control.FOCUS_NONE
 			fb.custom_minimum_size = Vector2(0, 40)
 			fb.add_theme_font_size_override("font_size", 15)
@@ -3909,6 +3898,11 @@ func _list_row(it: Dictionary, w: float) -> Control:
 	for bt in it.get("buttons", []):
 		var bb := Button.new()
 		bb.text = bt[0]
+		if bb.text.begins_with("+") or bb.text.begins_with("−") or bb.text.begins_with("-"):
+			var add := bb.text.begins_with("+")
+			bb.tooltip_text = ("Добавить " if add else "Убрать ") + bb.text.substr(1)
+			bb.text = bb.text.substr(1)
+			UiIcon.set_button(bb, "plus" if add else "minus", 19)
 		bb.focus_mode = Control.FOCUS_NONE
 		bb.custom_minimum_size = Vector2(70, 48)
 		bb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -3919,6 +3913,7 @@ func _list_row(it: Dictionary, w: float) -> Control:
 	if it.has("button") and not str(it["button"]).is_empty():
 		var b := Button.new()
 		b.text = it["button"]
+		UiIcon.set_button(b, UiIcon.action(b.text), 22)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(130, 48)
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -3959,6 +3954,7 @@ func show_people_pick(spec: Dictionary) -> void:
 			b.custom_minimum_size = Vector2(0, 46)
 			b.add_theme_font_size_override("font_size", 17)
 			b.text = str(ck[1])
+			UiIcon.set_toggle(b, 23)
 			b.add_theme_stylebox_override("normal", btn_box(ACCENT) if on else UiStyle.flat(Color(1, 1, 1, 0.08), 12, 8))
 			b.add_theme_stylebox_override("pressed", btn_box(ACCENT))
 			b.add_theme_stylebox_override("hover", btn_box(ACCENT) if on else UiStyle.flat(Color(1, 1, 1, 0.12), 12, 8))
@@ -3997,6 +3993,7 @@ func show_people_pick(spec: Dictionary) -> void:
 		col.add_child(info)
 		var b := Button.new()
 		b.text = it.get("button", "Назначить")
+		UiIcon.set_button(b, UiIcon.action(b.text), 24)
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(150, 52)
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -4121,11 +4118,7 @@ func show_tool(spec: Dictionary) -> void:
 					continue
 				var dv: Vector2i = cells[cell]
 				var idx := vecs.find(dv)
-				var b := Button.new()
-				b.text = {Vector2i.UP: "↑", Vector2i.LEFT: "←", Vector2i.RIGHT: "→", Vector2i.DOWN: "↓"}[dv]
-				b.focus_mode = Control.FOCUS_NONE
-				b.custom_minimum_size = Vector2(56, 46)
-				b.add_theme_font_size_override("font_size", 26)
+				var b := UiIcon.icon_button(UiIcon.DIRECTIONS[dv], UiIcon.DIRECTION_TIPS[dv], 56, 46)
 				var on: bool = idx >= 0 and idx == int(spec.get("dir", 0))
 				b.add_theme_stylebox_override("normal", btn_box(ACCENT) if on else btn_box(BTN))
 				b.add_theme_stylebox_override("hover", btn_box(ACCENT) if on else btn_box(BTN.lightened(0.08)))
@@ -4139,6 +4132,7 @@ func show_tool(spec: Dictionary) -> void:
 	if spec.has("on_pick"):
 		var pk := Button.new()
 		pk.text = "Выбрать на карте"
+		UiIcon.set_button(pk, "map_pin", 24)
 		pk.focus_mode = Control.FOCUS_NONE
 		pk.custom_minimum_size = Vector2(0, 46)
 		pk.add_theme_font_size_override("font_size", 17)
@@ -4158,11 +4152,7 @@ func show_tool(spec: Dictionary) -> void:
 		var hi: int = maxi(lo, int(spec.get("len_max", 1)))
 		var on_len: Callable = spec["on_len"]
 		for k in [-1, 1]:
-			var b := Button.new()
-			b.text = "−" if k < 0 else "+"
-			b.focus_mode = Control.FOCUS_NONE
-			b.custom_minimum_size = Vector2(52, 46)
-			b.add_theme_font_size_override("font_size", 24)
+			var b := UiIcon.icon_button("minus" if k < 0 else "plus", "Уменьшить" if k < 0 else "Увеличить", 52, 46)
 			b.disabled = (n <= lo) if k < 0 else (n >= hi)
 			b.pressed.connect(func() -> void: on_len.call(clampi(n + k, lo, hi)))
 			lh.add_child(b)
@@ -4200,6 +4190,7 @@ func show_tool(spec: Dictionary) -> void:
 	v.add_child(br)
 	var cancel := Button.new()
 	cancel.text = "Отмена"
+	UiIcon.set_button(cancel, "close", 22)
 	cancel.focus_mode = Control.FOCUS_NONE
 	cancel.custom_minimum_size = Vector2(0, 50)
 	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4208,6 +4199,7 @@ func show_tool(spec: Dictionary) -> void:
 	br.add_child(cancel)
 	var ok := Button.new()
 	ok.text = spec.get("ok", "Готово")
+	UiIcon.set_button(ok, UiIcon.action(ok.text), 24)
 	ok.focus_mode = Control.FOCUS_NONE
 	ok.custom_minimum_size = Vector2(0, 50)
 	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL

@@ -1979,7 +1979,7 @@ func _show_project(p: Project) -> void:
 					_show_project(p), "danger"])
 			else:
 				for d: Vector2i in [Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT]:
-					var label: String = {Vector2i.LEFT: "← Влево", Vector2i.DOWN: "↓ Вниз", Vector2i.UP: "↑ Вверх", Vector2i.RIGHT: "Вправо →"}[d]
+					var label: String = UiIcon.DIRECTION_TIPS[d]
 					actions.push_front([label, func() -> void:
 						var err := colony.start_probe(p, d)
 						if not err.is_empty():
@@ -2108,7 +2108,7 @@ func _show_project(p: Project) -> void:
 
 
 const KIND_GLYPHS := {Project.Kind.TUNNEL: "tunnel", Project.Kind.MINE: "mine", Project.Kind.LIFT: "lift",
-	Project.Kind.DRILL: "drill", Project.Kind.BRIDGE: "bridge", Project.Kind.PIER: "bridge", Project.Kind.PROBE: "drill",
+	Project.Kind.DRILL: "drill", Project.Kind.BRIDGE: "bridge", Project.Kind.PIER: "pier", Project.Kind.PROBE: "probe",
 	Project.Kind.ROOM: "room"}
 
 
@@ -3262,9 +3262,9 @@ func _show_people(keep := false, tab := -1) -> void:
 			"Строитель и шахтёр сами берут дерево на укрепление полной ношей, только если его не принесли.",
 			"Добытое и материалы носят работники складов, подсобные и свободные — на любой склад."]]],
 		"tabs": tabs,
-		"actions": [["+ Строитель", func() -> void: _pick_role(Unit.Prof.BUILDER), "primary"],
-			["+ Шахтёр", func() -> void: _pick_role(Unit.Prof.MINER), "primary"],
-			["+ Подсобный", func() -> void: _pick_role(Unit.Prof.HAULER), "primary"]]}, _people_tab)
+		"actions": [["Строитель", func() -> void: _pick_role(Unit.Prof.BUILDER), "primary"],
+			["Шахтёр", func() -> void: _pick_role(Unit.Prof.MINER), "primary"],
+			["Подсобный", func() -> void: _pick_role(Unit.Prof.HAULER), "primary"]]}, _people_tab)
 
 
 var _people_tab := 0

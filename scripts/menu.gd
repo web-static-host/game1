@@ -105,9 +105,13 @@ func _title(text: String) -> void:
 	_content.add_child(box)
 
 
-func _button(parent: Control, text: String, cb: Callable, col := Hud.BTN) -> Button:
+func _button(parent: Control, text: String, cb: Callable, col := Hud.BTN, glyph := "") -> Button:
 	var b := Button.new()
 	b.text = text
+	var button_icon := UiIcon.action(text) if glyph.is_empty() else glyph
+	if not button_icon.is_empty():
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		UiIcon.set_button(b, button_icon, 36)
 	b.focus_mode = Control.FOCUS_NONE
 	b.custom_minimum_size = Vector2(0, 64)
 	b.add_theme_font_size_override("font_size", 24)
@@ -155,7 +159,7 @@ func _worlds() -> void:
 	var hint := Hud._label("Каждый мир — отдельная игра со своими сохранениями.", 17, Hud.MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_content.add_child(hint)
-	_button(_content, "+ Новый мир", func() -> void: _open("new"), Hud.GREEN)
+	_button(_content, "Новый мир", func() -> void: _open("new"), Hud.GREEN)
 	var list := _scroll()
 	var worlds := Worlds.list()
 	if worlds.is_empty():
@@ -171,7 +175,7 @@ func _worlds() -> void:
 				parts.append(str(s["date"]))
 		parts.append("играли " + Worlds.when(float(m.get("played", 0))))
 		var info := " · ".join(parts)
-		var b := _button(list, "%s\n%s" % [m.get("name", "Мир"), info], func() -> void: _open("world", wid))
+		var b := _button(list, "%s\n%s" % [m.get("name", "Мир"), info], func() -> void: _open("world", wid), Hud.BTN, "planet")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 19)
 		b.custom_minimum_size = Vector2(0, 84)
@@ -198,11 +202,13 @@ func _world(wid: String) -> void:
 	rename.custom_minimum_size.x = 120
 	var del := Button.new()
 	del.text = "Удалить мир"
+	UiIcon.set_button(del, "trash", 28)
 	del.focus_mode = Control.FOCUS_NONE
 	del.custom_minimum_size = Vector2(170, 64)
 	del.pressed.connect(func() -> void:
 		if del.text != "Точно удалить?":
 			del.text = "Точно удалить?"
+			UiIcon.set_button(del, "warning", 28)
 			del.add_theme_stylebox_override("normal", Hud.btn_box(Hud.RED))
 			return
 		Worlds.delete(wid)
@@ -241,6 +247,7 @@ func _new_world() -> void:
 	_content.add_child(edit)
 	var dis := CheckButton.new()
 	dis.text = "Стихийные бедствия"
+	UiIcon.set_switch(dis)
 	dis.button_pressed = true
 	dis.focus_mode = Control.FOCUS_NONE
 	dis.add_theme_font_size_override("font_size", 22)

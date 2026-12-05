@@ -3643,7 +3643,7 @@ func _draw_wear_sign(p: Project) -> void:
 	var c := Vector2(r.get_center().x, r.position.y + 22) if p.rect.size.y >= 3 else r.get_center()
 	_signs.draw_circle(c, 15, Color(0, 0, 0, 0.55))
 	_signs.draw_arc(c, 15, 0, TAU, 24, col, 2.0)
-	ResIcon.draw_glyph(_signs, "repair", c, 11, col)
+	ResIcon.draw_status(_signs, "repair", c, 11, col)
 
 
 ## Рабочая комната без работника: перечёркнутый человечек внутри, в левом верхнем углу.
@@ -3655,7 +3655,7 @@ func _draw_no_worker_sign(p: Project) -> void:
 	if int(Time.get_ticks_msec() / 600) % 2 == 0:
 		col = col.lightened(0.3)
 	_signs.draw_circle(c, 15, Color(0, 0, 0, 0.55))
-	ResIcon.draw_glyph(_signs, "people", c, 11, col)
+	ResIcon.draw_status(_signs, "people", c, 11, col)
 	_signs.draw_line(c + Vector2(-9, 9), c + Vector2(9, -9), col, 2.5)
 
 
@@ -3667,7 +3667,7 @@ func _draw_frost_sign(p: Project) -> void:
 	if int(Time.get_ticks_msec() / 600) % 2 == 0:
 		col = col.lightened(0.35)
 	_signs.draw_circle(c, 15, Color(0, 0, 0, 0.55))
-	ResIcon.draw_glyph(_signs, "frost", c, 11, col)
+	ResIcon.draw_status(_signs, "frost", c, 11, col)
 
 
 func _ground_y(x: float) -> float:

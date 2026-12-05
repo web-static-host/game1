@@ -175,86 +175,10 @@ static func draw(ci: Object, key: String, c: Vector2, r: float) -> void:
 				c + Vector2(0, -r * 0.9), c + Vector2(r * 0.8, -r * 0.2), c + Vector2(0, -r * 0.1)]), col.lightened(0.35))
 
 
-## Значки кнопок: рисуются линиями цвета col в квадрате с центром c и радиусом r.
-static func draw_glyph(ci: CanvasItem, name: String, c: Vector2, r: float, col: Color) -> void:
+## Маленькие знаки состояния в мире, в цвете предупреждения.
+static func draw_status(ci: CanvasItem, name: String, c: Vector2, r: float, col: Color) -> void:
 	var w := maxf(2.0, r * 0.16)
 	match name:
-		"look":
-			ci.draw_arc(c + Vector2(-r * 0.15, -r * 0.15), r * 0.5, 0, TAU, 24, col, w)
-			ci.draw_line(c + Vector2(r * 0.22, r * 0.22), c + Vector2(r * 0.75, r * 0.75), col, w * 1.4)
-		"build":
-			ci.draw_line(c + Vector2(-r * 0.6, r * 0.7), c + Vector2(r * 0.25, -r * 0.15), col, w * 1.2)
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-r * 0.05, -r * 0.65), c + Vector2(r * 0.55, -r * 0.05), c + Vector2(r * 0.8, -r * 0.3),
-				c + Vector2(r * 0.2, -r * 0.9)]), col)
-		"harvest":
-			# Топор.
-			ci.draw_line(c + Vector2(-r * 0.55, r * 0.75), c + Vector2(r * 0.35, -r * 0.6), col, w * 1.2)
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(r * 0.1, -r * 0.35), c + Vector2(r * 0.35, -r * 0.85), c + Vector2(r * 0.85, -r * 0.45),
-				c + Vector2(r * 0.55, -r * 0.05)]), col)
-		"helmet":
-			# Каска: купол, гребень посередине, поля.
-			var dome := PackedVector2Array()
-			for i in 17:
-				var a := PI + PI * i / 16.0
-				dome.append(c + Vector2(cos(a) * r * 0.72, r * 0.2 + sin(a) * r * 0.78))
-			ci.draw_colored_polygon(dome, col)
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.95, r * 0.18), Vector2(r * 1.9, r * 0.24)), col.darkened(0.15))
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.1, -r * 0.6), Vector2(r * 0.2, r * 0.78)), col.lightened(0.25))
-			ci.draw_arc(c + Vector2(0, r * 0.2), r * 0.5, PI * 1.15, PI * 1.45, 8, Color(1, 1, 1, 0.45), maxf(1.5, r * 0.08))
-		"home":
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-r * 0.8, -r * 0.05), c + Vector2(0, -r * 0.8), c + Vector2(r * 0.8, -r * 0.05)]), col)
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.55, -r * 0.05), Vector2(r * 1.1, r * 0.8)), col, false, w)
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.15, r * 0.3), Vector2(r * 0.3, r * 0.45)), col)
-		"menu":
-			for k in 3:
-				var y := (k - 1) * r * 0.5
-				ci.draw_line(c + Vector2(-r * 0.7, y), c + Vector2(r * 0.7, y), col, w * 1.1)
-		"speed":
-			for k in 2:
-				var x := (k - 0.5) * r * 0.75
-				ci.draw_colored_polygon(PackedVector2Array([
-					c + Vector2(x - r * 0.4, -r * 0.55), c + Vector2(x + r * 0.35, 0), c + Vector2(x - r * 0.4, r * 0.55)]), col)
-		"tunnel":
-			ci.draw_arc(c + Vector2(0, r * 0.2), r * 0.6, PI, TAU, 16, col, w)
-			ci.draw_line(c + Vector2(-r * 0.6, r * 0.2), c + Vector2(-r * 0.6, r * 0.75), col, w)
-			ci.draw_line(c + Vector2(r * 0.6, r * 0.2), c + Vector2(r * 0.6, r * 0.75), col, w)
-			ci.draw_line(c + Vector2(-r * 0.9, r * 0.75), c + Vector2(r * 0.9, r * 0.75), col, w)
-		"mine":
-			# Кирка над рамкой выработки.
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.85, r * 0.15), Vector2(r * 1.7, r * 0.65)), col, false, w)
-			ci.draw_line(c + Vector2(-r * 0.35, r * 0.05), c + Vector2(r * 0.35, -r * 0.75), col, w)
-			ci.draw_arc(c + Vector2(r * 0.05, -r * 0.35), r * 0.55, -PI * 0.95, -PI * 0.15, 12, col, w * 1.2)
-		"room":
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.8, -r * 0.6), Vector2(r * 1.6, r * 1.3)), col, false, w)
-			ci.draw_circle(c + Vector2(0, -r * 0.3), r * 0.13, col)
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.55, r * 0.3), Vector2(r * 0.5, r * 0.4)), col)
-		"bridge":
-			ci.draw_line(c + Vector2(-r * 0.9, -r * 0.1), c + Vector2(r * 0.9, -r * 0.1), col, w * 1.3)
-			for k in 3:
-				var x := (k - 1) * r * 0.6
-				ci.draw_line(c + Vector2(x, -r * 0.1), c + Vector2(x, r * 0.45), col, w)
-			for k in 2:
-				var y := r * (0.55 + k * 0.25)
-				ci.draw_line(c + Vector2(-r * 0.8, y), c + Vector2(r * 0.8, y), Color(col, 0.6), w * 0.7)
-		"research_ready":
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r), c + Vector2(r * 0.27, -r * 0.27),
-				c + Vector2(r, 0), c + Vector2(r * 0.27, r * 0.27), c + Vector2(0, r),
-				c + Vector2(-r * 0.27, r * 0.27), c + Vector2(-r, 0), c + Vector2(-r * 0.27, -r * 0.27)]), col)
-		"flask":
-			ci.draw_line(c + Vector2(-r * 0.25, -r * 0.8), c + Vector2(r * 0.25, -r * 0.8), col, w)
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(-r * 0.2, -r * 0.75), c + Vector2(r * 0.2, -r * 0.75), c + Vector2(r * 0.2, -r * 0.2),
-				c + Vector2(r * 0.75, r * 0.75), c + Vector2(-r * 0.75, r * 0.75), c + Vector2(-r * 0.2, -r * 0.2)]), col)
-		"power":
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(r * 0.15, -r * 0.9), c + Vector2(-r * 0.55, r * 0.1), c + Vector2(-r * 0.05, r * 0.1),
-				c + Vector2(-r * 0.2, r * 0.9), c + Vector2(r * 0.55, -r * 0.15), c + Vector2(r * 0.05, -r * 0.15)]), col)
-		"close":
-			ci.draw_line(c + Vector2(-r * 0.5, -r * 0.5), c + Vector2(r * 0.5, r * 0.5), col, w)
-			ci.draw_line(c + Vector2(r * 0.5, -r * 0.5), c + Vector2(-r * 0.5, r * 0.5), col, w)
 		"people":
 			ci.draw_circle(c + Vector2(0, -r * 0.45), r * 0.32, col)
 			ci.draw_colored_polygon(PackedVector2Array([
@@ -268,48 +192,6 @@ static func draw_glyph(ci: CanvasItem, name: String, c: Vector2, r: float, col: 
 					var tip: Vector2 = c + dir * r * 0.55 * s
 					ci.draw_line(tip, tip + (dir * s).rotated(0.8) * r * 0.3, col, w * 0.8)
 					ci.draw_line(tip, tip + (dir * s).rotated(-0.8) * r * 0.3, col, w * 0.8)
-		"planet":
-			# Планета с кольцом.
-			ci.draw_circle(c, r * 0.55, col)
-			ci.draw_arc(c, r * 0.95, -0.35, PI - 0.35, 20, col, w)
-			ci.draw_arc(c, r * 0.95, PI + 0.25, TAU - 0.55, 20, Color(col, 0.6), w * 0.8)
-		"rocket":
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r * 0.95), c + Vector2(r * 0.35, -r * 0.3),
-				c + Vector2(r * 0.35, r * 0.55), c + Vector2(-r * 0.35, r * 0.55), c + Vector2(-r * 0.35, -r * 0.3)]), col)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.35, r * 0.15), c + Vector2(-r * 0.7, r * 0.8),
-				c + Vector2(-r * 0.35, r * 0.55)]), col)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(r * 0.35, r * 0.15), c + Vector2(r * 0.7, r * 0.8),
-				c + Vector2(r * 0.35, r * 0.55)]), col)
-		"drill":
-			# Бур: корпус и винтовое сверло вниз.
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.6, -r * 0.9), Vector2(r * 1.2, r * 0.7)), col)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.4, -r * 0.2), c + Vector2(r * 0.4, -r * 0.2),
-				c + Vector2(0, r * 0.95)]), col)
-			for k in 3:
-				var y := -r * 0.05 + k * r * 0.28
-				ci.draw_line(c + Vector2(-r * 0.32 + k * r * 0.1, y), c + Vector2(r * 0.32 - k * r * 0.1, y + r * 0.12), Color(0.1, 0.1, 0.12), w * 0.7)
-		"drill_lift":
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.69, -r * 0.83), Vector2(r * 1.38, r * 1.02)), col, false, w)
-			ci.draw_line(c + Vector2(-r * 0.26, -r * 0.33), c + Vector2(r * 0.26, -r * 0.33), col, w)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.45, r * 0.16),
-				c + Vector2(r * 0.45, r * 0.16), c + Vector2(0, r * 0.97)]), col)
-		"probe":
-			ci.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.79, r * 0.73),
-				c + Vector2(0, -r * 0.74), c + Vector2(r * 0.79, r * 0.73)]), col, w)
-			ci.draw_line(c + Vector2(0, -r * 0.32), c + Vector2(0, r * 0.92), col, w)
-			ci.draw_line(c + Vector2(-r * 0.53, r * 0.30), c + Vector2(r * 0.53, r * 0.30), col, w)
-		"lift", "cargo_lift":
-			# Шахта с кабиной и стрелками вверх-вниз; у грузового — ящик в кабине.
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.75, -r * 0.9), Vector2(r * 1.5, r * 1.8)), col, false, w)
-			ci.draw_rect(Rect2(c + Vector2(-r * 0.45, -r * 0.15), Vector2(r * 0.9, r * 0.75)), col, name == "cargo_lift", w)
-			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.3, -r * 0.35), c + Vector2(0, -r * 0.7),
-				c + Vector2(r * 0.3, -r * 0.35)]), col)
-		"check", "check_off":
-			# Квадрат галочки; включённая — с галкой.
-			ci.draw_rect(Rect2(c - Vector2(r, r) * 0.8, Vector2(r, r) * 1.6), col, false, w)
-			if name == "check":
-				ci.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.45, 0), c + Vector2(-r * 0.1, r * 0.4),
-					c + Vector2(r * 0.55, -r * 0.45)]), col, w * 1.3)
 		"repair":
 			# Гаечный ключ одним силуэтом: ручка со скруглённым концом, головка-круг с зевом.
 			# Рисуем вдоль оси x, потом поворачиваем головкой вправо-вверх.
@@ -340,8 +222,3 @@ static func draw_glyph(ci: CanvasItem, name: String, c: Vector2, r: float, col: 
 			var outline := pts.duplicate()
 			outline.append(pts[0])
 			ci.draw_polyline(outline, col, 1.0, true)
-		"warning":
-			ci.draw_colored_polygon(PackedVector2Array([
-				c + Vector2(0, -r * 0.85), c + Vector2(r * 0.9, r * 0.75), c + Vector2(-r * 0.9, r * 0.75)]), col)
-			ci.draw_line(c + Vector2(0, -r * 0.3), c + Vector2(0, r * 0.25), Color(0.1, 0.08, 0.05), w)
-			ci.draw_circle(c + Vector2(0, r * 0.5), w * 0.6, Color(0.1, 0.08, 0.05))

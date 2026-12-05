@@ -40,6 +40,7 @@ func _ready() -> void:
 func _check(key: String, text: String, hint: String) -> void:
 	var c := CheckButton.new()
 	c.text = text
+	UiIcon.set_switch(c)
 	c.button_pressed = bool(Settings.get_value(key))
 	c.focus_mode = Control.FOCUS_NONE
 	c.add_theme_font_size_override("font_size", 22)

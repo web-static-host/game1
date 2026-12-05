@@ -64,12 +64,14 @@ func _row(s: Dictionary) -> Control:
 	if save_mode:
 		var over := Button.new()
 		over.text = "Перезаписать"
+		UiIcon.set_button(over, "save")
 		over.focus_mode = Control.FOCUS_NONE
 		over.custom_minimum_size = Vector2(190, 56)
 		over.add_theme_stylebox_override("normal", Hud.btn_box(Hud.ACCENT))
 		over.pressed.connect(func() -> void:
 			if over.text != "Точно?":
 				over.text = "Точно?"
+				UiIcon.set_button(over, "warning")
 				over.add_theme_stylebox_override("normal", Hud.btn_box(Hud.RED))
 				return
 			slot_chosen.emit(sid, str(s.get("name", ""))))
@@ -77,6 +79,7 @@ func _row(s: Dictionary) -> Control:
 		return panel
 	var load := Button.new()
 	load.text = "Загрузить"
+	UiIcon.set_button(load, "load")
 	load.focus_mode = Control.FOCUS_NONE
 	load.custom_minimum_size = Vector2(150, 56)
 	load.add_theme_stylebox_override("normal", Hud.btn_box(Hud.GREEN))
@@ -84,11 +87,13 @@ func _row(s: Dictionary) -> Control:
 	h.add_child(load)
 	var del := Button.new()
 	del.text = "Удалить"
+	UiIcon.set_button(del, "trash", 24)
 	del.focus_mode = Control.FOCUS_NONE
 	del.custom_minimum_size = Vector2(120, 56)
 	del.pressed.connect(func() -> void:
 		if del.text != "Точно?":
 			del.text = "Точно?"
+			UiIcon.set_button(del, "warning", 24)
 			del.add_theme_stylebox_override("normal", Hud.btn_box(Hud.RED))
 			return
 		Worlds.delete_save(world_id, sid)

@@ -23,6 +23,6 @@ func _draw() -> void:
 	var c := size * 0.5
 	var r := minf(size.x, size.y) * 0.45
 	if not glyph.is_empty():
-		ResIcon.draw_glyph(self, glyph, c, r, tint)
+		UiIcon.draw(self, glyph, c, r * 2.2, tint.a)
 	elif not key.is_empty():
 		ResIcon.draw(self, key, c, r)
