@@ -69,6 +69,11 @@ var _drawn_sig := []
 const CHIP_TIME := 0.62
 const VISIBLE_BREAKS := 16
 var _breaks: Array[Dictionary] = []
+enum Fitting { FRAME, ASSEMBLY, WALL, DETAILS }
+const FIT_WINDOWS := [Vector2(0.13, 0.39), Vector2(0.37, 0.57), Vector2(0.53, 0.74), Vector2(0.75, 0.885)]
+var _fit_progress := -1.0
+var _fit_room := Rect2()
+var _fit_target := RoomType.NONE
 
 
 func _ready() -> void:
@@ -101,6 +106,10 @@ func _process(delta: float) -> void:
 	var sel := colony.project_by_id(selected_project) if colony != null and selected_project != 0 else null
 	var sig := [selected_project, preview, preview_ok, preview_text, str(tool_arrows), colony.projects.size() if colony != null else 0, view.origin,
 		sel.order_len if sel != null else 0, _drills_sig(), landing.size(), view.camera.zoom.x if not landing.is_empty() else 0.0]
+	if colony != null:
+		for p in colony.projects:
+			if p.kind == Project.Kind.ROOM and (p.phase == Project.Phase.EQUIP or p.phase == Project.Phase.DONE):
+				sig.append(p.id if animated(p) else -p.id)
 	var vis := _vis_rect().grow(-VIS_MARGIN + 2)
 	if _static_t <= 0.0 or sig != _drawn_sig or not _drawn_vis.encloses(vis):
 		_static_t = STATIC_REFRESH
@@ -180,6 +189,8 @@ static func animated(p: Project) -> bool:
 		Project.Kind.LIFT, Project.Kind.DRILL, Project.Kind.PROBE:
 			return p.phase == Project.Phase.DONE
 		Project.Kind.ROOM:
+			if p.phase == Project.Phase.EQUIP:
+				return p.equip_paid and not p.paused
 			if p.phase != Project.Phase.DONE:
 				return false
 			return p.purpose in [RoomType.PUMP, RoomType.VENT, RoomType.HEARTH, RoomType.SHIP, RoomType.NONE, RoomType.OIL_PUMP,
@@ -246,8 +257,8 @@ func _draw() -> void:
 
 func _draw_static(shown: Array[Project], font: Font) -> void:
 	_draw_stockpile(font)
-	for p in shown:
-		if not p.foundation.is_empty():
+	for p in colony.projects:
+		if not p.foundation.is_empty() and p.rect.intersects(_vis):
 			_draw_foundation(p)
 	for p in shown:
 		if p.phase == Project.Phase.DONE or p.phase == Project.Phase.EQUIP:
@@ -389,11 +400,13 @@ func _draw_done(p: Project) -> void:
 	if p.is_water_structure():
 		_draw_deck(p, r, 1.0)
 	elif p.kind == Project.Kind.ROOM:
+		var fitting := p.phase == Project.Phase.EQUIP and not p.equip_ladder and p.equip_material.is_empty() and p.equip_rocket.is_empty()
+		var open_pad := furniture("cosmodrome", "table") != null and (p.purpose == RoomType.LAUNCHPAD or (fitting and p.equip_target == RoomType.LAUNCHPAD))
 		if p.purpose == RoomType.SHIP:
 			# Корпус снаружи — под отсеком: нос, стабилизаторы и обшивка видны вокруг комнаты.
 			_sprite("ship_hull", r.position + Vector2(0, r.size.y), 1.0)
 		# Космодром — открытая площадка, не здание: без стен (стол и пульты — в _draw_launchpad).
-		if not (p.purpose == RoomType.LAUNCHPAD and p.phase == Project.Phase.DONE and furniture("cosmodrome", "table") != null):
+		if not open_pad:
 			_draw_room_shell(p, r)
 		_ceil.clear()
 		_rails.clear()
@@ -408,16 +421,17 @@ func _draw_done(p: Project) -> void:
 				var top := lerpf(bottom, r.position.y + 5.0, smoothstep(0.10, 0.98, t))
 				if bottom - top > 8.0:
 					_ladder(r.position.x + TILE * 0.5, top, bottom, 1.0, RoomType.furnish_material(p))
+			elif fitting:
+				_fit_progress = t
+				_fit_room = r
+				_fit_target = p.equip_target
+				_draw_furniture(p, r, RoomType.base_type(p.equip_target), 1.0)
+				if p.equip_paid:
+					_draw_fitting_crates(r, t)
+				_fit_progress = -1.0
+				_fit_target = RoomType.NONE
 			else:
-				var installed := smoothstep(0.28, 0.89, t)
-				if installed > 0.0:
-					_draw_furniture(p, r, RoomType.base_type(p.equip_target), installed)
-				if p.equip_paid and t < 0.76:
-					var box := Rect2(r.get_center().x - 11.0, r.end.y - 21.0, 22.0, 14.0)
-					var opacity := 1.0 - smoothstep(0.35, 0.76, t)
-					_c.draw_rect(box, Color(CRATE, opacity))
-					_c.draw_rect(box, Color(BEAM_DARK, opacity), false, 1.5)
-					_c.draw_line(box.position, box.end, Color(BEAM_DARK, opacity), 2.0)
+				_draw_furniture(p, r, p.purpose, 1.0)
 			if p.id == selected_project:
 				var bar := Rect2(r.position.x + 8, r.position.y + 10, r.size.x - 16, 4)
 				_c.draw_rect(bar, BAR_BG)
@@ -428,7 +442,7 @@ func _draw_done(p: Project) -> void:
 			if p.purpose == RoomType.NONE and p.phase == Project.Phase.DONE:
 				_draw_question(r)
 		_room_top = -INF
-		if not (p.purpose == RoomType.LAUNCHPAD and p.phase == Project.Phase.DONE and furniture("cosmodrome", "table") != null):
+		if not open_pad and (not fitting or p.equip_done >= RoomType.job_work(p) * 0.94):
 			_draw_room_lamps(p, r)
 	elif p.kind == Project.Kind.LIFT:
 		_draw_lift(p, r)
@@ -579,16 +593,17 @@ func _draw_launchpad(p: Project, r: Rect2, alpha: float) -> void:
 		var dk: float = lay["deck"]
 		var kk := TILE / FURN_PX_PER_M
 		var x0 := r.position.x
-		_furn_at(furniture("cosmodrome", "console"), x0 + TILE * 0.85, dk, alpha, 1)
-		_furn_at(furniture("cosmodrome", "crate"), x0 + TILE * 1.9, dk, alpha, 1)
-		_furn_at(furniture("cosmodrome", "lever"), x0 + TILE * 1.75, dk - furniture("cosmodrome", "crate").get_height() * kk + 2.0, alpha)
+		_furn_at(furniture("cosmodrome", "console"), x0 + TILE * 0.85, dk, alpha, 1, 1.0, Fitting.ASSEMBLY)
+		_furn_at(furniture("cosmodrome", "crate"), x0 + TILE * 1.9, dk, alpha, 1, 1.0, Fitting.ASSEMBLY)
+		_furn_at(furniture("cosmodrome", "lever"), x0 + TILE * 1.75, dk - furniture("cosmodrome", "crate").get_height() * kk + 2.0, alpha, 0, 1.0, Fitting.DETAILS)
 		for cx in [r.end.x - TILE * 1.95, r.end.x - TILE * 1.5]:
-			_furn_at(furniture("cosmodrome", "cylinder"), cx, dk, alpha, 1)
-		_c.draw_texture_rect(table, Rect2(r.position.x + r.size.x * 0.005, lay["top"], table.get_width() * lay["k"], table.get_height() * lay["k"]), false, Color(1, 1, 1, alpha))
-		if alpha >= 1.0:
+			_furn_at(furniture("cosmodrome", "cylinder"), cx, dk, alpha, 1, 1.0, Fitting.ASSEMBLY)
+		_fit_texture(table, Rect2(r.position.x + r.size.x * 0.005, lay["top"], table.get_width() * lay["k"], table.get_height() * lay["k"]), Color(1, 1, 1, alpha), Fitting.FRAME)
+		if _fit_progress < 0.0 and alpha >= 1.0:
 			var lit := int(_anim_t() * 2.0) % 2 == 0
 			_glow(Vector2(x0 + TILE * 0.85, dk - TILE * 0.62), TILE * 0.35, Color(0.3, 0.8, 1.0, 0.25 if lit else 0.12))
-	if not _sprite("launch_tower", Vector2(tx, stand), alpha):
+	var tower := _fit_offset(tx, Fitting.WALL)
+	if tower != Vector2.INF and not _sprite("launch_tower", Vector2(tx, stand) + tower, alpha):
 		_draw_tower_code(r, tx, alpha)
 	var t := 0.0
 	if not p.rocket.is_empty():
@@ -1184,17 +1199,100 @@ static func furniture(room: String, item: String) -> Texture2D:
 
 ## Предмет низом на bottom, по центру cx (размер — из картинки, 128 px на метр).
 ## shadow: 1 — мягкая тень на полу под предметом, 2 — тень на стене за ним (вниз-вправо).
-func _furn_at(t: Texture2D, cx: float, bottom: float, alpha: float, shadow := 0, scale := 1.0) -> void:
+func _furn_at(t: Texture2D, cx: float, bottom: float, alpha: float, shadow := 0, scale := 1.0, stage := Fitting.FRAME, delay := 0.0) -> void:
 	# Ресурсу без своей картинки ящика (нефть, уран…) — не рисуем (раньше рисование падало).
 	if t == null:
 		return
 	var sz := t.get_size() / FURN_PX_PER_M * TILE * scale
+	var offset := _fit_offset(cx, stage, delay)
+	if offset == Vector2.INF:
+		return
+	cx += offset.x
+	bottom += offset.y
 	var rect := Rect2(cx - sz.x * 0.5, bottom - sz.y, sz.x, sz.y)
 	if shadow == 1:
 		_soft_ellipse(Vector2(cx, bottom - 1.0), sz.x * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
 	elif shadow == 2:
 		_c.draw_texture_rect(t, Rect2(rect.position + Vector2(1.5, 2.5), rect.size), false, Color(0, 0, 0, 0.22 * alpha))
 	_c.draw_texture_rect(t, rect, false, Color(1, 1, 1, alpha))
+
+
+func _fit_step(cx: float, stage: Fitting, delay := 0.0) -> float:
+	var window: Vector2 = FIT_WINDOWS[stage]
+	var stagger := clampf((cx - _fit_room.position.x) / _fit_room.size.x, 0.0, 1.0) * 0.06 + delay
+	return (_fit_progress - window.x - stagger) / (window.y - window.x)
+
+
+## У крупного предмета перемещение по полу, у креплений — подъём, у столешницы — посадка на опоры.
+func _fit_offset(cx: float, stage: Fitting, delay := 0.0) -> Vector2:
+	if _fit_progress < 0.0:
+		return Vector2.ZERO
+	var step := _fit_step(cx, stage, delay)
+	if step < 0.0:
+		return Vector2.INF
+	var rest := 1.0 - smoothstep(0.0, 1.0, step)
+	match stage:
+		Fitting.FRAME:
+			return Vector2(clampf(_fit_room.get_center().x - cx, -TILE * 0.36, TILE * 0.36) * rest, 0.0)
+		Fitting.ASSEMBLY:
+			return Vector2(0.0, -TILE * 0.42 * rest)
+		Fitting.WALL:
+			return Vector2(0.0, TILE * 0.63 * rest)
+		_:
+			return Vector2(TILE * -0.22, TILE * 0.44) * rest
+
+
+func _fit_texture(t: Texture2D, rect: Rect2, mod: Color, stage: Fitting) -> void:
+	var offset := _fit_offset(rect.get_center().x, stage)
+	if offset != Vector2.INF:
+		_c.draw_texture_rect(t, Rect2(rect.position + offset, rect.size), false, mod)
+
+
+func _draw_fitting_crates(r: Rect2, t: float) -> void:
+	if t >= 0.97:
+		return
+	var n := maxi(1, int(r.size.x / (3.0 * TILE)))
+	var width := r.size.x / n
+	for i in n:
+		var stagger := float(n - 1 - i) / n * 0.05
+		var enter := smoothstep(stagger, 0.10 + stagger, t)
+		var exit := smoothstep(0.87 + stagger, 0.97 - stagger * 0.25, t)
+		if is_zero_approx(enter) or is_equal_approx(exit, 1.0):
+			continue
+		var open := smoothstep(0.08 + stagger, 0.20 + stagger, t) * (1.0 - smoothstep(0.80, 0.91, t))
+		var cx := r.position.x + (i + 0.5) * width + TILE * 0.21
+		var pos := Vector2(lerpf(r.end.x - 9.0, cx, enter * (1.0 - exit)), r.end.y - 14.0)
+		var box := Rect2(pos + Vector2(-8.5, 0.0), Vector2(17, 10))
+		# При разгрузке видны внутренность и крышка на шарнире. К концу работ тару уносят.
+		var hinge := box.position + Vector2(0.0, 1.0)
+		var lid := hinge + Vector2(cos(open * 1.4), -sin(open * 1.4)) * box.size.x
+		_c.draw_line(hinge, lid, BEAM_DARK, 4.0, true)
+		_c.draw_line(hinge, lid, CRATE.lightened(0.12), 2.0, true)
+		_c.draw_rect(box, CRATE.darkened(0.16))
+		_c.draw_rect(box, BEAM_DARK, false, 1.3)
+		_c.draw_line(box.position + Vector2(1, 5), box.position + Vector2(16, 5), BEAM_DARK, 1.0)
+		_c.draw_line(box.position + Vector2(2.5, 2), box.position + Vector2(2.5, 9), CRATE, 2.0)
+		_c.draw_line(box.position + Vector2(14.5, 2), box.position + Vector2(14.5, 9), CRATE, 2.0)
+
+
+## Верх и низ одной картинки совпадают с готовой мебелью после сборки.
+func _fit_split(t: Texture2D, cx: float, bottom: float, alpha: float, scale: float, top_px: float) -> void:
+	if _fit_progress < 0.0:
+		_furn_at(t, cx, bottom, alpha, 1, scale)
+		return
+	var sz := t.get_size()
+	var k := TILE / FURN_PX_PER_M * scale
+	var at := Vector2(cx - sz.x * k * 0.5, bottom - sz.y * k)
+	var mod := Color(1, 1, 1, alpha)
+	var base := _fit_offset(cx, Fitting.FRAME)
+	if base != Vector2.INF:
+		_soft_ellipse(Vector2(cx, bottom - 1.0) + base, sz.x * k * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
+		var src := Rect2(0, top_px, sz.x, sz.y - top_px)
+		_c.draw_texture_rect_region(t, Rect2(at + base + src.position * k, src.size * k), src, mod)
+	var top := _fit_offset(cx, Fitting.ASSEMBLY)
+	if top != Vector2.INF:
+		var src := Rect2(0, 0, sz.x, top_px)
+		_c.draw_texture_rect_region(t, Rect2(at + top, src.size * k), src, mod)
 
 
 ## Сплюснутое мягкое пятно: тёмный центр, прозрачный край.
@@ -1260,11 +1358,32 @@ func _draw_home_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			used[item] = true
 			break
 		var bed := furniture("home", "bed_" + BED_COLORS[(p.id + i) % BED_COLORS.size()])
-		_furn_at(bed, cx, fy, alpha, 1, _fit(bed, lay.unit * 2))
+		_fit_bed(bed, cx, fy, alpha, _fit(bed, lay.unit * 2))
 	if spare:
 		var side := furniture("home", "nightstand" if p.id % 2 == 0 else "bookcase")
 		if side != null:
 			_furn_at(side, lay.x + (n * 2 + 0.5) * lay.unit, fy, alpha, 1, _fit(side, lay.unit))
+
+
+func _fit_bed(t: Texture2D, cx: float, bottom: float, alpha: float, scale: float) -> void:
+	if _fit_progress < 0.0:
+		_furn_at(t, cx, bottom, alpha, 1, scale)
+		return
+	var sz := t.get_size()
+	var k := TILE / FURN_PX_PER_M * scale
+	var at := Vector2(cx - sz.x * k * 0.5, bottom - sz.y * k)
+	var mod := Color(1, 1, 1, alpha)
+	# Стойки и царга остаются на раме, матрас с постелью опускается между стойками.
+	var rail := sz.y - 34.0
+	var base := _fit_offset(cx, Fitting.FRAME)
+	if base != Vector2.INF:
+		_soft_ellipse(Vector2(cx, bottom - 1.0) + base, sz.x * k * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
+		for src in [Rect2(0, 0, 39, sz.y), Rect2(209, 0, sz.x - 209, sz.y), Rect2(39, rail, 170, sz.y - rail)]:
+			_c.draw_texture_rect_region(t, Rect2(at + base + src.position * k, src.size * k), src, mod)
+	var mattress := _fit_offset(cx, Fitting.ASSEMBLY)
+	if mattress != Vector2.INF:
+		var src := Rect2(39, 0, 170, rail)
+		_c.draw_texture_rect_region(t, Rect2(at + mattress + src.position * k, src.size * k), src, mod)
 
 
 ## Мебель — только внутри комнаты: между лестницей (или боковой стеной) и правой стеной, с
@@ -1291,7 +1410,7 @@ func _furn_hang(t: Texture2D, cx: float, fy: float, alpha: float, scale := 1.0) 
 		top = fy - TILE * SHELF_BOARD - _board_row(t) * h
 	var hw := t.get_width() / FURN_PX_PER_M * TILE * scale * 0.5
 	_wall_items.append(Vector3(cx - hw, cx + hw, top))
-	_furn_at(t, cx, top + h, alpha, 2, scale)
+	_furn_at(t, cx, top + h, alpha, 2, scale, Fitting.WALL)
 
 
 ## Повесить предмет на стену над местом [a, b] (м от левого края комнаты): как _decor_x, а если
@@ -1452,7 +1571,7 @@ func _fill_racks(rk: Dictionary, boxes: Array[Texture2D], levels: Array, fy: flo
 		var k: int = j / rk.per_shelf
 		var cx: float = rk.start + k * (rk.rw + rk.gap) + rk.rw * 0.5 \
 			+ (j % rk.per_shelf - (rk.per_shelf - 1) * 0.5) * RACK_SLOT_DX * TILE
-		_furn_at(boxes[slot], cx, fy - levels[slot / row] * TILE, alpha, 0, CRATE_SCALE)
+		_furn_at(boxes[slot], cx, fy - levels[slot / row] * TILE, alpha, 0, CRATE_SCALE, Fitting.DETAILS)
 
 
 ## Амбар: стеллажи как на складе, корзины с едой (рыба и грибы — «food», ягоды), над стеллажами —
@@ -1484,11 +1603,15 @@ func _draw_granary_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		var t := furniture("granary", HANGERS[(first + i) % HANGERS.size()])
 		var cx := left + TILE * 0.25 + (i + 0.5) * (right - left - TILE * 0.5) / n
 		var hs := t.get_size() * k * 0.85
-		_c.draw_texture_rect(t, Rect2(cx - hs.x * 0.5, top + 47 * k, hs.x, hs.y), false, Color(1, 1, 1, alpha))
+		_fit_texture(t, Rect2(cx - hs.x * 0.5, top + 47 * k, hs.x, hs.y), Color(1, 1, 1, alpha), Fitting.DETAILS)
 
 
 ## Предмет, растянутый от left до right: торцы <name>_l, <name>_r и повторяющийся <name>_mid.
 func _draw_span(room: String, name: String, left: float, right: float, top: float, alpha: float) -> void:
+	var offset := _fit_offset((left + right) * 0.5, Fitting.WALL)
+	if offset == Vector2.INF:
+		return
+	top += offset.y
 	var l := furniture(room, name + "_l")
 	var m := furniture(room, name + "_mid")
 	var rt := furniture(room, name + "_r")
@@ -1532,9 +1655,9 @@ func _draw_farm_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		if lamp != null:
 			# Лампа на настенных креплениях — прямо над грибами, как на прототипе.
 			var lsz := lamp.get_size() * k
-			_c.draw_texture_rect(lamp, Rect2(cx - lsz.x * 0.5, fy - TILE * 0.9 * sc - lsz.y, lsz.x, lsz.y), false, Color(1, 1, 1, alpha))
+			_fit_texture(lamp, Rect2(cx - lsz.x * 0.5, fy - TILE * 0.9 * sc - lsz.y, lsz.x, lsz.y), Color(1, 1, 1, alpha), Fitting.WALL)
 		var sz := shoots.get_size() * k
-		_c.draw_texture_rect(shoots, Rect2(cx - sz.x * 0.5, fy - (bed.get_height() - 7) * k - sz.y, sz.x, sz.y), false, tint)
+		_fit_texture(shoots, Rect2(cx - sz.x * 0.5, fy - (bed.get_height() - 7) * k - sz.y, sz.x, sz.y), tint, Fitting.DETAILS)
 		_furn_at(bed, cx, fy, alpha, 1, sc)
 
 
@@ -1639,6 +1762,11 @@ func _flame(gas: bool, base: Vector2, w: float, seed: float, alpha: float) -> vo
 ## прозрачной топкой тёмная глубина, пламя и отсвет. Возвращает прямоугольник печи.
 func _stove(name: String, cx: float, bottom: float, sc: float, burning: bool, gas: bool, alpha: float, seed := 0.0) -> Rect2:
 	var rect := _anim_rect(name, cx, bottom, sc)
+	var offset := _fit_offset(cx, Fitting.FRAME)
+	if offset == Vector2.INF:
+		return rect
+	rect.position += offset
+	cx += offset.x
 	var m: Rect2 = ANIM[name]["mouth"]
 	var kk := rect.size.x / _anim(name).get_width()
 	var mouth := Rect2(rect.position + m.position * kk, m.size * kk)
@@ -1659,10 +1787,11 @@ func _draw_hearth_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	var fy := r.end.y - FURN_FLOOR * TILE
 	var n := RoomType.stoves(p)
 	var lay := _inside(p, r, n * 3.0, true)
-	var done := p.phase == Project.Phase.DONE
-	var gas := p.gas_boiler and done
-	var kind := "gas" if gas else ("brick" if p.brick_stoves and done else "stone")
-	var stove := furniture("hearth", kind + ("_on" if p.burning else "_off"))
+	var gas := p.gas_boiler if _fit_progress < 0.0 else _fit_target == RoomType.HEARTH_GAS
+	var brick := p.brick_stoves if _fit_progress < 0.0 else _fit_target == RoomType.HEARTH_BRICK
+	var burning := p.burning and _fit_progress < 0.0
+	var kind := "gas" if gas else ("brick" if brick else "stone")
+	var stove := furniture("hearth", kind + ("_on" if burning else "_off"))
 	# Новые печи — пустые внутри, огонь живой (см. _stove).
 	var live_name: String = "stove_" + {"gas": "boiler", "brick": "brick", "stone": "stone"}[kind]
 	var live := _anim(live_name) != null
@@ -1686,21 +1815,21 @@ func _draw_hearth_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		for i in n:
 			var vx: float = (xs[i] + xs[i + 1]) * 0.5 if i + 1 < n else (xs[i] + right) * 0.5 + TILE * 0.2
 			var vs := valve.get_size() * k
-			_c.draw_texture_rect(valve, Rect2(vx - vs.x * 0.5, fy - sh * (1.0 - BOILER_PORTS[0]) - vs.y * 0.5, vs.x, vs.y), false, mod)
+			_fit_texture(valve, Rect2(vx - vs.x * 0.5, fy - sh * (1.0 - BOILER_PORTS[0]) - vs.y * 0.5, vs.x, vs.y), mod, Fitting.DETAILS)
 	var chimney := furniture("hearth", "chimney")
 	if not gas:
 		_tools_between(p, r, lay, xs, furniture("hearth", "tools"), fy, alpha)
 	for i in n:
 		var cw := chimney.get_width() * k
 		_tile_v(chimney, xs[i] - cw * 0.5, fy - TILE * 2.62, fy - sh + 4 * k, alpha)
-		if p.burning and alpha >= 1.0:
+		if burning and alpha >= 1.0:
 			_glow(Vector2(xs[i], fy - sh * 0.4), TILE * 2.2, Color(0.3, 0.55, 1.0, 0.18) if gas else Color(1.0, 0.6, 0.25, 0.22))
 		if live:
-			_stove(live_name, xs[i], fy, 1.0, p.burning and alpha >= 1.0, p.on_gas, alpha, i + p.id * 0.37)
+			_stove(live_name, xs[i], fy, 1.0, burning and alpha >= 1.0, p.on_gas, alpha, i + p.id * 0.37)
 		else:
 			_furn_at(stove, xs[i], fy, alpha, 1)
 		if fuel != null:
-			_furn_at(fuel, xs[i] + stove.get_width() * k * 0.5 + fuel.get_width() * k * 0.5 + TILE * 0.05, fy, alpha, 1)
+			_furn_at(fuel, xs[i] + stove.get_width() * k * 0.5 + fuel.get_width() * k * 0.5 + TILE * 0.05, fy, alpha, 1, 1.0, Fitting.DETAILS)
 
 
 
@@ -1807,7 +1936,7 @@ func _draw_kiln_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			_furn_at(kiln, x, fy, alpha, 1, sc)
 		if clay != null:
 			_furn_at(clay, x - kw * 0.5 - clay.get_width() * k * 0.5 - TILE * 0.03, fy, alpha, 1, sc)
-		_furn_at(bricks, x + kw * 0.5 + bricks.get_width() * k * 0.5 + TILE * 0.03, fy, alpha, 1, sc)
+		_furn_at(bricks, x + kw * 0.5 + bricks.get_width() * k * 0.5 + TILE * 0.03, fy, alpha, 1, sc, Fitting.DETAILS)
 
 
 ## Генераторная: генератор на каждые 3 м — на угле и дровах (топка, маховик, динамо, рядом уголь,
@@ -1819,8 +1948,9 @@ func _draw_generator_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	var n := RoomType.blocks(p)
 	var lay := _inside(p, r, n * 3.0, true)
 	# Дизельный — пока как газовый (двигатель с топливной трубой, без угля), своей картинки нет.
-	var gas := p.purpose == RoomType.GAS_GEN or p.purpose == RoomType.DIESEL_GEN
-	var on := p.burning
+	var purpose := p.purpose if _fit_progress < 0.0 else _fit_target
+	var gas := purpose == RoomType.GAS_GEN or purpose == RoomType.DIESEL_GEN
+	var on := p.burning and _fit_progress < 0.0
 	var k := TILE / FURN_PX_PER_M
 	var mod := Color(1, 1, 1, alpha)
 	var machine := furniture("generator", ("gas" if gas else "coal") + ("_on" if on else "_off"))
@@ -1839,14 +1969,14 @@ func _draw_generator_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	var line_y := fy - TILE * 2.25
 	var right: float = lay.x + n * 3 * lay.unit
 	_tile_h(furniture("generator", "bulbs_on" if on else "bulbs_off"), lay.x + TILE * 0.1, right - ps.x, line_y, alpha)
-	_c.draw_texture_rect(panel, Rect2(right - ps.x, line_y - ps.y * 0.3, ps.x, ps.y), false, mod)
+	_fit_texture(panel, Rect2(right - ps.x, line_y - ps.y * 0.3, ps.x, ps.y), mod, Fitting.WALL)
 	_ceil.append(Vector2(right - ps.x, right))
 	var cable := Color(0.12, 0.12, 0.14, alpha)
 	var chimney := furniture("hearth", "chimney")
 	var pipe := furniture("generator", "gas_pipe")
 	var valve := furniture("generator", "valve")
 	var live := _anim("coal_body") != null
-	var diesel := p.purpose == RoomType.DIESEL_GEN and furniture("diesel", "engine") != null
+	var diesel := purpose == RoomType.DIESEL_GEN and furniture("diesel", "engine") != null
 	for x in xs:
 		var top := fy - mh
 		# Провод от динамо (справа) вверх к гирлянде.
@@ -1862,7 +1992,7 @@ func _draw_generator_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			# Выхлоп — к потолку от фланца коллектора, толщиной с фланец (0.13 м).
 			var es: float = 0.13 / (chimney.get_width() / FURN_PX_PER_M) * unit["scale"]
 			_tile_v(chimney, gx - chimney.get_width() * k * es * 0.5, fy - TILE * CEILING, unit["inlet_y"], alpha, es)
-			_c.draw_line(unit["dynamo"], Vector2(dx, line_y + 4 * k), cable, maxf(2.0, 4 * k))
+			_fit_wire(unit["dynamo"], Vector2(dx, line_y + 4 * k), cable, maxf(2.0, 4 * k))
 			_diesel_unit(x, fy, lay.unit * 3, on and alpha >= 1.0, alpha, x * 0.017, true)
 			continue
 		if live:
@@ -1871,24 +2001,31 @@ func _draw_generator_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			top = unit["top"]
 			gx = unit["inlet"]
 			cx = unit["inlet"]
-		_c.draw_line(Vector2(dx, (unit["dynamo"].y if live else top + 6 * k)), Vector2(dx, line_y + 4 * k), cable, maxf(2.0, 4 * k))
+		_fit_wire(Vector2(dx, (unit["dynamo"].y if live else top + 6 * k)), Vector2(dx, line_y + 4 * k), cable, maxf(2.0, 4 * k))
 		# Труба — толщиной по патрубку двигателя (в узкой комнате двигатель меньше — и она тоньше).
 		var us: float = unit.get("scale", 1.0)
 		if gas:
 			_tile_v(pipe, gx - pipe.get_width() * k * us * 0.5, fy - TILE * CEILING, top + 8 * k * us, alpha, us)
 			var vs := valve.get_size() * k * us
-			_c.draw_texture_rect(valve, Rect2(gx - vs.x * 0.5, (fy - TILE * CEILING + top) * 0.5 - vs.y * 0.5, vs.x, vs.y), false, mod)
+			_fit_texture(valve, Rect2(gx - vs.x * 0.5, (fy - TILE * CEILING + top) * 0.5 - vs.y * 0.5, vs.x, vs.y), mod, Fitting.DETAILS)
 		else:
 			var cs := us * (0.13 / (chimney.get_width() / FURN_PX_PER_M) if live else 1.0)
 			_tile_v(chimney, cx - chimney.get_width() * k * cs * 0.5, fy - TILE * CEILING, top + 4 * k * us, alpha, cs)
 			if coal != null:
-				_furn_at(coal, x - mw * 0.5 - coal.get_width() * k * sc * 0.5, fy, alpha, 1, sc)
+				_furn_at(coal, x - mw * 0.5 - coal.get_width() * k * sc * 0.5, fy, alpha, 1, sc, Fitting.DETAILS)
 		if on and alpha >= 1.0:
 			_glow(Vector2(x, fy - mh * 0.5), TILE * 2.0, Color(0.3, 0.55, 1.0, 0.16) if gas else Color(1.0, 0.75, 0.3, 0.18))
 		if live:
 			_gen_unit(gas, x, fy, mw, on and alpha >= 1.0, alpha, x * 0.017, true)
 		else:
 			_furn_at(machine, x, fy, alpha, 1, sc)
+
+
+func _fit_wire(from: Vector2, to: Vector2, color: Color, width: float) -> void:
+	if _fit_progress >= 0.0:
+		to = from.lerp(to, smoothstep(0.0, 1.0, _fit_step(from.x, Fitting.WALL)))
+	if from != to:
+		_c.draw_line(from, to, color, width)
 
 
 ## Дизельный генератор шириной width по центру x: канистра, зелёный дизель (дрожит, пока
@@ -1927,19 +2064,20 @@ func _diesel_unit(x: float, fy: float, width: float, on: bool, alpha: float, see
 	if not draw:
 		return out
 	if with_can:
-		_furn_at(can, x0 + cw * 0.5, fy, alpha, 1, sc)
+		_furn_at(can, x0 + cw * 0.5, fy, alpha, 1, sc, Fitting.DETAILS)
 	# Вал — от маховика к порту генератора (на высоте оси).
-	var sh := shaft.get_size()
-	var from := hub
-	var to := Vector2(gx + gw * 0.05, hub.y)
-	_xform(from, 0.0, Vector2((to.x - from.x) / sh.x, m * 0.12 / sh.y))
-	_c.draw_texture(shaft, Vector2(0, -sh.y * 0.5), Color(1, 1, 1, alpha))
-	_xform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var drive := _fit_offset(hub.x, Fitting.ASSEMBLY)
+	if drive != Vector2.INF:
+		var sh := shaft.get_size()
+		var to := Vector2(gx + gw * 0.05, hub.y)
+		_xform(hub + drive, 0.0, Vector2((to.x - hub.x) / sh.x, m * 0.12 / sh.y))
+		_c.draw_texture(shaft, Vector2(0, -sh.y * 0.5), Color(1, 1, 1, alpha))
+		_xform(Vector2.ZERO, 0.0, Vector2.ONE)
 	_furn_at(gen, gx + gw * 0.5, fy, alpha, 1, sc)
-	_soft_ellipse(Vector2(ex + ew * 0.5, fy - 1.0), ew * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
-	_c.draw_texture_rect(eng, Rect2(Vector2(ex, fy - eh) + shake, Vector2(ew, eh)), false, Color(1, 1, 1, alpha))
+	_furn_at(eng, ex + ew * 0.5 + shake.x, fy + shake.y, alpha, 1, sc)
 	var ang := fmod(_anim_t() * 4.5 + seed, TAU) if on else 0.3
-	_spin_t(fly, fly.get_size() * 0.5, hub + shake, ang, sc * fly_m / (fly.get_width() / FURN_PX_PER_M), alpha)
+	if drive != Vector2.INF:
+		_spin_t(fly, fly.get_size() * 0.5, hub + shake + drive, ang, sc * fly_m / (fly.get_width() / FURN_PX_PER_M), alpha)
 	return out
 
 
@@ -1981,23 +2119,25 @@ func _gen_unit(gas: bool, x: float, fy: float, width: float, on: bool, alpha: fl
 	var sc := s * FURN_PX_PER_M / TILE
 	var ang := fmod(_anim_t() * 2.6 + seed, TAU) if on else 0.4
 	var pr := pul.get_width() * 0.5
-	if not gas:
-		_spin(pre + "_flywheel", fly_c, ang, sc * GEN_FLY[pre], alpha)
+	var drive := _fit_offset(x, Fitting.ASSEMBLY)
+	if not gas and drive != Vector2.INF:
+		_spin(pre + "_flywheel", fly_c + drive, ang, sc * GEN_FLY[pre], alpha)
 	_stove(pre + "_body", brect.get_center().x, fy, sc, on, gas, alpha, seed)
-	if gas:
-		_spin(pre + "_flywheel", fly_c, ang, sc * GEN_FLY[pre], alpha)
-	_soft_ellipse(Vector2(drect.get_center().x, fy - 1.0), drect.size.x * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
-	_c.draw_texture_rect(dyn, drect, false, Color(1, 1, 1, alpha))
+	if gas and drive != Vector2.INF:
+		_spin(pre + "_flywheel", fly_c + drive, ang, sc * GEN_FLY[pre], alpha)
+	_furn_at(dyn, drect.get_center().x, fy, alpha, 1, sc)
+	if drive == Vector2.INF:
+		return out
 	# Ремень: верхняя и нижняя ветви от обода маховика к шкиву.
 	var belt := _anim(pre + "_belt")
 	for side in [-1.0, 1.0]:
 		var a := fly_c + Vector2(0, side * fr * s * 0.97)
 		var b := pul_c + Vector2(0, side * pr * s * 0.9)
 		var d := b - a
-		_xform(a, d.angle(), Vector2(d.length() / belt.get_width(), s * 0.8))
+		_xform(a + drive, d.angle(), Vector2(d.length() / belt.get_width(), s * 0.8))
 		_c.draw_texture(belt, Vector2(0, -belt.get_height() * 0.5), Color(1, 1, 1, alpha))
 		_xform(Vector2.ZERO, 0.0, Vector2.ONE)
-	_spin(pre + "_pulley", pul_c, ang * fr / pr, sc, alpha)
+	_spin(pre + "_pulley", pul_c + drive, ang * fr / pr, sc, alpha)
 	return out
 
 
@@ -2100,7 +2240,13 @@ func _draw_oil_pump_furniture(p: Project, r: Rect2, alpha: float) -> void:
 				var sh := sight.get_height() * kk * es
 				var yy := fy - sh * (0.45 + 0.08 * sin(_anim_t() * 2.2 + cx))
 				_c.draw_rect(Rect2(sx - sw * es * 0.18, yy, sw * es * 0.36, 2.0), Color(0, 0, 0, 0.35 * alpha))
-		var at := func(v: Vector2) -> Vector2: return org + v * s
+		var base := _fit_offset(cx, Fitting.FRAME)
+		if base != Vector2.INF:
+			_c.draw_texture_rect(frame, Rect2(org + base, frame.get_size() * s), false, mod)
+		var arm := _fit_offset(cx, Fitting.ASSEMBLY)
+		if arm == Vector2.INF:
+			continue
+		var at := func(v: Vector2) -> Vector2: return org + v * s + arm
 		# Шток: висит под «головой» на канате; ход — длина дуги головы (радиус × угол).
 		var well_top := PJ_FLOOR - (well.get_height() - PJ_WELL.y)
 		var rod_top := PJ_O.y + 45.0 + PJ_HEAD * phi
@@ -2111,7 +2257,6 @@ func _draw_oil_pump_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		for dx in [-3.0, 3.0]:
 			_c.draw_line(at.call(Vector2(head_x + dx, head_y)), at.call(Vector2(head_x + dx, rod_top - 6.0)), Color(0.15, 0.15, 0.17, alpha), maxf(1.0, 5.0 * s))
 		_c.draw_texture_rect(well, Rect2(at.call(Vector2(head_x - PJ_WELL.x, well_top - PJ_WELL.y)), well.get_size() * s), false, mod)
-		_c.draw_texture_rect(frame, Rect2(org, frame.get_size() * s), false, mod)
 		# Балансир — вокруг шарнира на раме.
 		_xform(at.call(PJ_O), phi, Vector2(s, s))
 		_c.draw_texture(beam, -PJ_BEAM_O, mod)
@@ -2195,17 +2340,22 @@ func _draw_oil_storage(p: Project, r: Rect2, alpha: float) -> void:
 		var x: float = xs[i]
 		_furn_at(tank, x, fy, alpha, 1, sc)
 		# Окошко: стекло, нефть снизу по заполнению, блик.
-		var win := Rect2(x - tw * 0.5 + tw * 85.0 / 188.0, fy - th + th * 120.0 / 272.0, tw * 28.0 / 188.0, th * 74.0 / 272.0)
-		_rbox(win, win.size.x * 0.5, Color(0.86, 0.88, 0.9, alpha))
-		var oh := win.size.y * fill
-		if oh > 1.0:
-			var wave := sin(_anim_t() * 2.0 + i) * 0.6 if flowing else 0.0
-			_rbox(Rect2(win.position.x, win.end.y - oh + wave, win.size.x, oh - wave), minf(win.size.x * 0.5, oh * 0.5), Color(0.08, 0.07, 0.07, alpha))
-		_c.draw_rect(Rect2(win.position.x + win.size.x * 0.2, win.position.y + win.size.y * 0.12, win.size.x * 0.18, win.size.y * 0.5), Color(1, 1, 1, 0.35 * alpha))
+		var base := _fit_offset(x, Fitting.FRAME)
+		if base != Vector2.INF:
+			var win := Rect2(x - tw * 0.5 + tw * 85.0 / 188.0, fy - th + th * 120.0 / 272.0, tw * 28.0 / 188.0, th * 74.0 / 272.0)
+			win.position += base
+			_rbox(win, win.size.x * 0.5, Color(0.86, 0.88, 0.9, alpha))
+			var oh := win.size.y * fill
+			if oh > 1.0:
+				var wave := sin(_anim_t() * 2.0 + i) * 0.6 if flowing else 0.0
+				_rbox(Rect2(win.position.x, win.end.y - oh + wave, win.size.x, oh - wave), minf(win.size.x * 0.5, oh * 0.5), Color(0.08, 0.07, 0.07, alpha))
+			_c.draw_rect(Rect2(win.position.x + win.size.x * 0.2, win.position.y + win.size.y * 0.12, win.size.x * 0.18, win.size.y * 0.5), Color(1, 1, 1, 0.35 * alpha))
 		# Вентиль между баками (и справа от последнего).
 		var vx: float = (x + xs[i + 1]) * 0.5 if i + 1 < n else minf(x + tw * 0.62, right - TILE * 0.2)
 		var valve := furniture("oil_storage", "valve_small")
-		_spin_t(valve, valve.get_size() * 0.5, Vector2(vx, py), fmod(_anim_t() * 1.6 + i, TAU) if flowing else 0.0, sc, alpha)
+		var cap := _fit_offset(vx, Fitting.DETAILS)
+		if cap != Vector2.INF:
+			_spin_t(valve, valve.get_size() * 0.5, Vector2(vx, py) + cap, fmod(_anim_t() * 1.6 + i, TAU) if flowing else 0.0, sc, alpha)
 	# На стене: манометр со стрелкой (заполнение) и фонарь — между баками или сбоку.
 	var gauge := furniture("oil_storage", "gauge")
 	var gs := gauge.get_size() * k
@@ -2226,8 +2376,11 @@ func _draw_oil_storage(p: Project, r: Rect2, alpha: float) -> void:
 		grect = Rect2(Vector2(xs[0] + tw * 0.5 - gsz.x * 0.85, fy - th * 0.72 - gsz.y * 0.5), gsz)
 		gs = gsz
 	_wall_items.append(Vector3(grect.position.x, grect.end.x, grect.position.y))
-	_c.draw_texture_rect(gauge, grect, false, Color(1, 1, 1, alpha))
-	_needle(furniture("oil_storage", "needle"), grect.position + Vector2(gs.x * 0.5, gs.x * 0.5), gs.x * 0.36, fill, flowing, alpha)
+	var gauge_offset := _fit_offset(grect.get_center().x, Fitting.DETAILS)
+	if gauge_offset != Vector2.INF:
+		grect.position += gauge_offset
+		_c.draw_texture_rect(gauge, grect, false, Color(1, 1, 1, alpha))
+		_needle(furniture("oil_storage", "needle"), grect.position + Vector2(gs.x * 0.5, gs.x * 0.5), gs.x * 0.36, fill, flowing, alpha)
 	var lamp := furniture("oil_storage", "lamp")
 	# При двух баках между ними манометр — фонарь слева от первого.
 	var lx: float = (xs[n - 2] + xs[n - 1]) * 0.5 if n > 2 else xs[0] - tw * 0.5 - TILE * 0.3
@@ -2238,7 +2391,7 @@ func _draw_oil_storage(p: Project, r: Rect2, alpha: float) -> void:
 	if is_nan(lx):
 		return
 	_furn_hang(lamp, lx, fy, alpha)
-	if alpha >= 1.0:
+	if _fit_progress < 0.0 and alpha >= 1.0:
 		_glow(Vector2(lx, fy - TILE * HANG_TOP + lamp.get_height() * k * 0.6), TILE * 1.4, Color(1.0, 0.8, 0.45, 0.16))
 
 
@@ -2295,11 +2448,13 @@ func _draw_refinery(p: Project, r: Rect2, alpha: float) -> void:
 		if cx.size() > 2:
 			vxs.append(0.5 * (cx[1] + cx[2]))
 		for v in vxs:
-			_spin_t(valve, valve.get_size() * 0.5, Vector2(v, py), fmod(t * 1.2 + i, TAU) if on else 0.4, sc, alpha)
+			var offset := _fit_offset(v, Fitting.DETAILS)
+			if offset != Vector2.INF:
+				_spin_t(valve, valve.get_size() * 0.5, Vector2(v, py) + offset, fmod(t * 1.2 + i, TAU) if on else 0.4, sc, alpha)
 		# Манометр на стене над змеевиком.
 		var gs := gauge.get_size() * k
 		var grect := Rect2(_wall_x(p, r, cx[1], gs.x) - gs.x * 0.5, fy - TILE * HANG_TOP, gs.x, gs.y)
-		_c.draw_texture_rect(gauge, grect, false, Color(1, 1, 1, alpha))
+		_fit_texture(gauge, grect, Color(1, 1, 1, alpha), Fitting.WALL)
 
 
 ## Обогатительная: на каждые 3 м — центрифуга (сверху шкивы с ремнём крутятся, в окне вращается
@@ -2345,9 +2500,11 @@ func _draw_enrichment(p: Project, r: Rect2, alpha: float) -> void:
 		var ra := wheel.get_width() * 0.5 * k * sc * 0.92
 		var rb := small.get_width() * 0.5 * k * sc * 0.92
 		var ang := fmod(t * 3.0 + i, TAU) if on else 0.2
-		_belt(belt, wa, ra, wb, rb, TILE * 0.05 * sc, alpha)
-		_spin_t(wheel, wheel.get_size() * 0.5, wa, ang, sc, alpha)
-		_spin_t(small, small.get_size() * 0.5, wb, ang * ra / rb, sc, alpha)
+		var drive := _fit_offset(cx[0], Fitting.ASSEMBLY)
+		if drive != Vector2.INF:
+			_belt(belt, wa + drive, ra, wb + drive, rb, TILE * 0.05 * sc, alpha)
+			_spin_t(wheel, wheel.get_size() * 0.5, wa + drive, ang, sc, alpha)
+			_spin_t(small, small.get_size() * 0.5, wb + drive, ang * ra / rb, sc, alpha)
 		_furn_at(cen, cx[0], fy, alpha, 1, sc)
 		# Барабан крутится: по зелёному окну бегут светлые полосы.
 		var win := Rect2(left + cw * 50.0 / 147.0, top + chh * 64.0 / 174.0, cw * 48.0 / 147.0, chh * 62.0 / 174.0)
@@ -2401,14 +2558,15 @@ func _draw_pump_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			var ts := t.get_size() * k * sc
 			var tx: float = px + it[1] * (ts.x * 0.5 + TILE * 0.15)
 			if tx - ts.x * 0.5 >= b0 and tx + ts.x * 0.5 <= b0 + lay.unit * 3:
-				_c.draw_texture_rect(t, Rect2(tx - ts.x * 0.5, line_y - ts.y * 0.5, ts.x, ts.y), false, mod)
+				_fit_texture(t, Rect2(tx - ts.x * 0.5, line_y - ts.y * 0.5, ts.x, ts.y), mod, Fitting.DETAILS)
 		if _anim("pump_body") != null:
 			var pr := _anim_rect("pump_body", x, fy, sc * pump.get_width() / _anim("pump_body").get_width())
 			var pk := pr.size.x / _anim("pump_body").get_width()
-			_soft_ellipse(Vector2(x, fy - 1.0), pr.size.x * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
-			_c.draw_texture_rect(_anim("pump_body"), pr, false, Color(1, 1, 1, alpha))
-			var ang := fmod(_anim_t() * 4.0 + x, TAU) if on else 0.0
-			_spin("pump_wheel", _anim_at("pump_body", pr, ANIM["pump_body"]["pivot"]), ang, pk * FURN_PX_PER_M / TILE, alpha)
+			_furn_at(_anim("pump_body"), x, fy, alpha, 1, pk * FURN_PX_PER_M / TILE)
+			var wheel := _fit_offset(x, Fitting.ASSEMBLY)
+			if wheel != Vector2.INF:
+				var ang := fmod(_anim_t() * 4.0 + x, TAU) if on else 0.0
+				_spin("pump_wheel", _anim_at("pump_body", pr, ANIM["pump_body"]["pivot"]) + wheel, ang, pk * FURN_PX_PER_M / TILE, alpha)
 		else:
 			_furn_at(pump, x, fy, alpha, 1, sc)
 		_furn_at(tank, x + pw * 0.5 + tw * 0.5 + TILE * 0.05, fy, alpha, 1, sc)
@@ -2442,8 +2600,8 @@ func _draw_degas_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	var left: float = lay.x + TILE * 0.05
 	var right: float = lay.x + span - TILE * 0.05
 	_tile_h(pipe, left + is_.x * 0.6, right - is_.x * 0.6, line_y - pipe.get_height() * k * 0.5, alpha)
-	_c.draw_texture_rect(intake, Rect2(left, line_y - is_.y * 0.5, is_.x, is_.y), false, mod)
-	_c.draw_texture_rect(intake, Rect2(right, line_y - is_.y * 0.5, -is_.x, is_.y), false, mod)
+	_fit_texture(intake, Rect2(left, line_y - is_.y * 0.5, is_.x, is_.y), mod, Fitting.DETAILS)
+	_fit_texture(intake, Rect2(right, line_y - is_.y * 0.5, -is_.x, is_.y), mod, Fitting.DETAILS)
 	# Отвод вниз к баку — та же труба, стоймя и потоньше.
 	_tile_v_rot(pipe, tank_x, line_y, fy - tank.get_height() * k * sc + 4, alpha, 0.6)
 	var gauge := furniture("degas", "gauge")
@@ -2451,7 +2609,7 @@ func _draw_degas_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	for i in n:
 		var gx: float = lay.x + (i * 3 + 0.9) * lay.unit
 		if absf(gx - tank_x) > TILE * 0.4:
-			_c.draw_texture_rect(gauge, Rect2(gx - gs.x * 0.5, line_y - gs.y * 0.3, gs.x, gs.y), false, mod)
+			_fit_texture(gauge, Rect2(gx - gs.x * 0.5, line_y - gs.y * 0.3, gs.x, gs.y), mod, Fitting.DETAILS)
 	_furn_at(tank, tank_x, fy, alpha, 1, sc)
 	_furn_at(comp, x0 + tw + TILE * 0.1 + cw * 0.5, fy, alpha, 1)
 
@@ -2483,7 +2641,7 @@ func _draw_vent_furniture(p: Project, r: Rect2, alpha: float) -> void:
 	for i in n:
 		var x: float = xs[i]
 		_tile_v(box, x - box.get_width() * k * 0.5, fy - TILE * CEILING, top + 2, alpha)
-		_c.draw_texture_rect(grille, Rect2(x - gw * 0.5, top, gw, dh), false, mod)
+		_fit_texture(grille, Rect2(x - gw * 0.5, top, gw, dh), mod, Fitting.DETAILS)
 		if on:
 			var asz := air.get_size() * k
 			_c.draw_texture_rect(air, Rect2(x - asz.x * 0.5, top + dh * 0.8, asz.x, asz.y), false, Color(1, 1, 1, 0.85 * alpha))
@@ -2492,11 +2650,14 @@ func _draw_vent_furniture(p: Project, r: Rect2, alpha: float) -> void:
 			var hr := _anim_rect("vent_housing", x, fy, sc * fan.get_width() / _anim("vent_housing").get_width())
 			var hk := hr.size.x / _anim("vent_housing").get_width()
 			var hub := _anim_at("vent_housing", hr, ANIM["vent_housing"]["pivot"])
-			_c.draw_circle(hub, hk * 66.0, Color(0.06, 0.06, 0.07, alpha))
+			var base := _fit_offset(x, Fitting.FRAME)
+			if base != Vector2.INF:
+				_c.draw_circle(hub + base, hk * 66.0, Color(0.06, 0.06, 0.07, alpha))
 			var ang := fmod(_anim_t() * 9.0 + x, TAU) if on else 0.3
-			_spin("vent_blades", hub, ang, hk * FURN_PX_PER_M / TILE, alpha)
-			_soft_ellipse(Vector2(x, fy - 1.0), hr.size.x * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
-			_c.draw_texture_rect(_anim("vent_housing"), hr, false, Color(1, 1, 1, alpha))
+			var wheel := _fit_offset(x, Fitting.ASSEMBLY)
+			if wheel != Vector2.INF:
+				_spin("vent_blades", hub + wheel, ang, hk * FURN_PX_PER_M / TILE, alpha)
+			_furn_at(_anim("vent_housing"), x, fy, alpha, 1, hk * FURN_PX_PER_M / TILE)
 		else:
 			_furn_at(fan, x, fy, alpha, 1, sc)
 	# Термометр — на стене возле первой установки (между установками или справа от неё).
@@ -2554,8 +2715,8 @@ func _draw_forge_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		_furn_at(anvil, ax, fy, alpha, 1, sc)
 		if barrel != null:
 			_furn_at(barrel, ax + anvil.get_width() * k * 0.5 + gap + barrel.get_width() * k * 0.5, fy, alpha, 1, sc)
-		_furn_at(ore, x0 + ore.get_width() * k * 0.45, fy + TILE * 0.04, alpha, 1, sc)
-		_furn_at(ingots, x0 + forge.get_width() * k * 0.8, fy + TILE * 0.04, alpha, 1, sc)
+		_furn_at(ore, x0 + ore.get_width() * k * 0.45, fy + TILE * 0.04, alpha, 1, sc, Fitting.DETAILS)
+		_furn_at(ingots, x0 + forge.get_width() * k * 0.8, fy + TILE * 0.04, alpha, 1, sc, Fitting.DETAILS)
 	# Инструменты — мимо труб (они над колпаками горнов, а не над серединой горна).
 	_tools_between(p, r, lay, hoods, furniture("forge", "tools"), fy, alpha)
 
@@ -2574,13 +2735,13 @@ func _draw_dining_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		var cx: float = lay.x + (i * 3 + 1.5) * lay.unit
 		_wall_item(p, r, "dining", DINING_WALL[i % DINING_WALL.size()], cx, lay.unit * 3, fy, alpha)
 		var sc := _fit(table, lay.unit * 3)
-		_furn_at(table, cx, fy, alpha, 1, sc)
+		_fit_split(table, cx, fy, alpha, sc, 17)
 		var ware: Array[Texture2D] = []
 		for j in 4:
 			ware.append(furniture("dining", DINING_TABLEWARE[(first + i * 3 + j) % DINING_TABLEWARE.size()]))
 		_place_row(ware, cx, table.get_width() * k * sc * 0.8, fy - (table.get_height() - 3) * k * sc, alpha)
 		var bench := furniture("dining", "bench")
-		_furn_at(bench, cx, fy + TILE * 0.06, alpha, 1, sc)
+		_furn_at(bench, cx, fy + TILE * 0.06, alpha, 1, sc, Fitting.FRAME, 0.05)
 
 
 ## Лаборатория: стол-тумба на каждые 3 м, на столах — свои приборы (прибор с экраном светится,
@@ -2597,7 +2758,7 @@ func _draw_lab_furniture(p: Project, r: Rect2, alpha: float) -> void:
 		var cx: float = lay.x + (i * 3 + 1.5) * lay.unit
 		_wall_item(p, r, "lab", LAB_WALL[i % LAB_WALL.size()], cx, lay.unit * 3, fy, alpha)
 		var sc := _fit(desk, lay.unit * 3)
-		_furn_at(desk, cx, fy, alpha, 1, sc)
+		_fit_split(desk, cx, fy, alpha, sc, 13)
 		var tools: Array[Texture2D] = []
 		for name in LAB_SETS[i % LAB_SETS.size()]:
 			if name == "device":
@@ -2616,11 +2777,13 @@ func _wall_item(p: Project, r: Rect2, room: String, name: String, cx: float, wid
 ## Предметы в ряд на поверхности (стол): поровну по ширине width с центром cx, низом на bottom.
 func _place_row(items: Array[Texture2D], cx: float, width: float, bottom: float, alpha: float) -> void:
 	for j in items.size():
-		_furn_at(items[j], cx - width * 0.5 + (j + 0.5) * width / items.size(), bottom, alpha)
+		_furn_at(items[j], cx - width * 0.5 + (j + 0.5) * width / items.size(), bottom, alpha, 0, 1.0, Fitting.DETAILS, j * 0.016)
 
 
 ## Повторяющийся по горизонтали предмет (трубы) от left до right, верхом на top.
 func _tile_h(t: Texture2D, left: float, right: float, top: float, alpha: float, scale := 1.0) -> void:
+	if _fit_progress >= 0.0:
+		right = lerpf(left, right, smoothstep(0.0, 1.0, _fit_step((left + right) * 0.5, Fitting.WALL)))
 	var k := TILE / FURN_PX_PER_M * scale
 	var x := left
 	while x < right - 0.5:
@@ -2635,6 +2798,8 @@ func _tile_v(t: Texture2D, x: float, top: float, bottom: float, alpha: float, sc
 	if top < _room_top + TILE * 0.6:
 		_ceil.append(Vector2(x, x + t.get_width() * k))
 	var y := top
+	if _fit_progress >= 0.0:
+		y = lerpf(bottom, top, smoothstep(0.0, 1.0, _fit_step(x, Fitting.WALL)))
 	while y < bottom - 0.5:
 		var seg := minf(t.get_height() * k, bottom - y)
 		_c.draw_texture_rect_region(t, Rect2(x, y, t.get_width() * k, seg), Rect2(0, 0, t.get_width(), seg / k), Color(1, 1, 1, alpha))
@@ -2646,6 +2811,8 @@ func _tile_v_rot(t: Texture2D, cx: float, top: float, bottom: float, alpha: floa
 	var k := TILE / FURN_PX_PER_M * scale
 	var hw := t.get_height() * k
 	var y := top
+	if _fit_progress >= 0.0:
+		y = lerpf(bottom, top, smoothstep(0.0, 1.0, _fit_step(cx, Fitting.WALL)))
 	while y < bottom - 0.5:
 		var seg := minf(t.get_width() * k, bottom - y)
 		_xform(Vector2(cx + hw * 0.5, y), PI * 0.5, Vector2(k, k))
@@ -2662,10 +2829,15 @@ func _draw_rack(t: Texture2D, cx: float, bottom: float, width: float, post_px: f
 	var post := post_px * k
 	var x := cx - width * 0.5
 	var mod := Color(1, 1, 1, alpha)
-	_soft_ellipse(Vector2(cx, bottom - 1.0), width * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
-	_c.draw_texture_rect_region(t, Rect2(x, bottom - h, post, h), Rect2(0, 0, post_px, sz.y), mod)
-	_c.draw_texture_rect_region(t, Rect2(x + post, bottom - h, width - 2 * post, h), Rect2(post_px, 0, sz.x - 2 * post_px, sz.y), mod)
-	_c.draw_texture_rect_region(t, Rect2(x + width - post, bottom - h, post, h), Rect2(sz.x - post_px, 0, post_px, sz.y), mod)
+	var legs := _fit_offset(cx, Fitting.FRAME)
+	if legs != Vector2.INF:
+		_soft_ellipse(Vector2(cx, bottom - 1.0) + legs, width * 0.5, 3.0, Color(0, 0, 0, 0.3 * alpha))
+		_c.draw_texture_rect_region(t, Rect2(Vector2(x, bottom - h) + legs, Vector2(post, h)), Rect2(0, 0, post_px, sz.y), mod)
+	var shelves := _fit_offset(cx, Fitting.ASSEMBLY, 0.02)
+	if shelves != Vector2.INF:
+		_c.draw_texture_rect_region(t, Rect2(Vector2(x + post, bottom - h) + shelves, Vector2(width - 2 * post, h)), Rect2(post_px, 0, sz.x - 2 * post_px, sz.y), mod)
+	if legs != Vector2.INF:
+		_c.draw_texture_rect_region(t, Rect2(Vector2(x + width - post, bottom - h) + legs, Vector2(post, h)), Rect2(sz.x - post_px, 0, post_px, sz.y), mod)
 
 
 ## Таль: брус от left до right (торец, повторяющийся кусок, лебёдка справа), блок с цепью
@@ -2678,6 +2850,10 @@ func _draw_hoist(left: float, right: float, block_x: float, top: float, alpha: f
 	var winch := furniture("storage", "hoist_winch")
 	if cap == null or beam == null or block == null or winch == null:
 		return
+	var offset := _fit_offset((left + right) * 0.5, Fitting.WALL)
+	if offset == Vector2.INF:
+		return
+	top += offset.y
 	var k := TILE / FURN_PX_PER_M * HOIST_K
 	var mod := Color(1, 1, 1, alpha)
 	var winch_x := right - winch.get_width() * k
@@ -2756,21 +2932,27 @@ func _draw_teleport_pedestal(p: Project, r: Rect2, c: Vector2, linked: bool, alp
 	# Портал в арке.
 	var ah := 2.95 * TP_ARCH * TILE
 	var aw := 1.15 * TP_ARCH * TILE
+	var frame := _fit_offset(c.x, Fitting.ASSEMBLY)
+	if frame == Vector2.INF:
+		_furn_at(ped, c.x, fy, alpha, 1, sc)
+		return
 	var glow := Color(0.85, 0.3, 1.0, (0.45 + 0.2 * pulse if linked else 0.14) * alpha)
-	_c.draw_colored_polygon(PackedVector2Array([Vector2(c.x - aw * 0.85, top), Vector2(c.x + aw * 0.85, top),
-		Vector2(c.x + aw * 0.55, top - ah * 0.82), Vector2(c.x, top - ah * 0.9), Vector2(c.x - aw * 0.55, top - ah * 0.82)]), glow)
+	if _fit_progress < 0.0:
+		_c.draw_colored_polygon(PackedVector2Array([Vector2(c.x - aw * 0.85, top), Vector2(c.x + aw * 0.85, top),
+			Vector2(c.x + aw * 0.55, top - ah * 0.82), Vector2(c.x, top - ah * 0.9), Vector2(c.x - aw * 0.55, top - ah * 0.82)]), glow)
 	if linked and alpha >= 1.0:
 		for j in 3:
 			var u := fmod(t * 0.35 + j / 3.0, 1.0)
 			_c.draw_arc(Vector2(c.x, top - ah * 0.42), aw * 0.75 * u, 0, TAU, 28, Color(1.0, 0.85, 1.0, 0.35 * (1.0 - u) * alpha), 2.0)
-	_sprite("teleport", Vector2(c.x, top + ph * 0.05), alpha, 1.0, TP_ARCH)
+	_sprite("teleport", Vector2(c.x, top + ph * 0.05) + frame, alpha, 1.0, TP_ARCH)
 	_ceil.append(Vector2(c.x - aw * 0.75, c.x + aw * 0.75))
 	_furn_at(ped, c.x, fy, alpha, 1, sc)
 	# Кольцо на площадке — лёжа (сплюснуто), пульсирует.
 	var ring := furniture("teleport", "ring")
 	var rw := pw * 0.62
 	var ring_a := (0.55 + 0.45 * pulse if linked else 0.3) * alpha
-	_c.draw_texture_rect(ring, Rect2(c.x - rw * 0.5, top - rw * 0.11, rw, rw * 0.22), false, Color(1, 1, 1, ring_a))
+	if _fit_progress < 0.0:
+		_c.draw_texture_rect(ring, Rect2(c.x - rw * 0.5, top - rw * 0.11, rw, rw * 0.22), false, Color(1, 1, 1, ring_a))
 	if linked and alpha >= 1.0:
 		_glow(Vector2(c.x, top), rw * 0.7, Color(0.8, 0.35, 1.0, 0.18 * pulse))
 	# Пульт на стене слева от арки.

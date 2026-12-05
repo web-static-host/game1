@@ -213,7 +213,7 @@ func _update_spread(delta: float) -> void:
 		if room == null or room.kind != Project.Kind.ROOM or room.phase != Project.Phase.DONE:
 			continue
 		# Только на полу комнаты (не на лестнице посреди стены).
-		if c.y != room.rect.end.y - 1 or absf(u.pos.y - c.y) > 0.05:
+		if c.y != room.rect.end.y - 1 or absf(u.pos.y - c.y) > 0.05 or colony.pathing.climbable(c):
 			continue
 		if not rooms.has(room.id):
 			rooms[room.id] = [room]
@@ -327,9 +327,10 @@ func foot_of(u: Unit) -> Vector2:
 	var cx := roundi(u.pos.x)
 	var below := roundi(u.pos.y) + 1
 	if u.state != Unit.State.FALL and below == gen.surface_y(cx) and not colony.world.is_dug(cx, below) \
-			and not colony.interior.has(Vector2i(cx, below - 1)):
+			and not colony.pathing.has_structure(Vector2i(cx, below - 1)):
 		foot.y = view.cell_to_local(Vector2i.ZERO).y + gen.surface_smooth(u.pos.x + 0.5) * TILE
-	foot.x += _spread.get(u.id, 0.0)
+	if not _climbing(u):
+		foot.x += _spread.get(u.id, 0.0)
 	foot += _lift_off.get(u.id, Vector2.ZERO)
 	return foot
 
@@ -432,6 +433,14 @@ static func strike_phase(u: Unit) -> float:
 	return fposmod(u.anim / period + u.id * 0.173, 1.0)
 
 
+static func _climbing(u: Unit) -> bool:
+	if u.state != Unit.State.MOVE or u.path_i >= u.path.size():
+		return false
+	var next: Vector2i = u.path[u.path_i]
+	return absf(u.pos.x - next.x) < 0.05 and absf(u.pos.y - next.y) > 0.01 \
+		and (u.path_i == 0 or next.x == u.path[u.path_i - 1].x)
+
+
 func _pose(u: Unit) -> String:
 	var frame := int(u.anim * 8.0) % 4
 	match u.state:
@@ -442,12 +451,7 @@ func _pose(u: Unit) -> String:
 		Unit.State.MOVE:
 			# Лезет — только если участок пути строго вертикальный (лестница, шахта),
 			# а не шаг по склону.
-			var climbing := false
-			if u.path_i < u.path.size():
-				var next: Vector2i = u.path[u.path_i]
-				climbing = (absf(u.pos.x - next.x) < 0.05 and absf(u.pos.y - next.y) > 0.01
-					and (u.path_i == 0 or next.x == u.path[u.path_i - 1].x))
-			if climbing:
+			if _climbing(u):
 				return "climb%d" % (frame % 2)
 			if u.task == Unit.Task.HAUL and u.haul_stage == 1 and u.carry_amount > 0:
 				return "carry"

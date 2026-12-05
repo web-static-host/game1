@@ -190,27 +190,14 @@ func _neighbors(c: Vector2i) -> Array[Vector2i]:
 	return out
 
 
-## Между комнатой и выработкой сначала меняют этаж, потом входят по горизонтали.
+## В постройках и выработках меняют этаж по лестнице, а через проём идут на той же высоте.
+## На естественных уступах остаётся шаг со сменой высоты.
 func _diagonal_allowed(a: Vector2i, b: Vector2i) -> bool:
-	var room_a := _room_at(a)
-	var room_b := _room_at(b)
-	if room_a == room_b:
-		return true
-	var other := b if room_a != 0 else a
-	return not (ladders.has(other) or interior.has(other) or sites.has(other))
+	return not (has_structure(a) and has_structure(b))
 
 
-## В room_cells нет стен с лестницами, поэтому сверяем их с соседней клеткой комнаты.
-func _room_at(c: Vector2i) -> int:
-	if deck.has(c):
-		return 0
-	var id: int = room_cells.get(c, 0)
-	if id != 0:
-		return id
-	id = interior.get(c, 0)
-	if id != 0 and (room_cells.get(c + Vector2i.LEFT, 0) == id or room_cells.get(c + Vector2i.RIGHT, 0) == id):
-		return id
-	return 0
+func has_structure(c: Vector2i) -> bool:
+	return ladders.has(c) or interior.has(c) or sites.has(c) or room_cells.has(c) or deck.has(c)
 
 
 ## Обход в ширину от start. Возвращает [parents: Dictionary, dist: Dictionary].

@@ -5027,6 +5027,25 @@ func test_ladder_straight() -> void:
 	check(colony.pathing.climbable(below_floor) and not colony.pathing.neighbors(below_floor).has(Vector2i(x + 1, s + 8)),
 		"с лестницы на пол шахты сбоку не прыгают (соседи %s)" % [colony.pathing.neighbors(below_floor)])
 	check(colony.pathing.neighbors(Vector2i(x, s + 8)).has(Vector2i(x + 1, s + 8)), "а с той же высоты в шахту шагают")
+	var turn := Vector2i(x, s + 8)
+	var mine_floor := turn + Vector2i.RIGHT
+	var top := turn + Vector2i.UP
+	check(not colony.pathing.neighbors(top).has(mine_floor) and not colony.pathing.neighbors(mine_floor).has(top),
+		"между шахтой и лестничным тоннелем нет диагонали даже вне комнат")
+	var from_mine := Pathing.path_to(colony.pathing.explore(mine_floor)[0], top)
+	check(from_mine == [turn, top], "из шахты сначала выходят на лестницу, затем поднимаются")
+	var u := colony.units[0]
+	u.pos = Vector2(turn) + Vector2(0.0, -0.3)
+	var to_mine := colony.pathing.explore(turn)
+	colony._start(u, Unit.Task.GOTO, mine_floor, mine_floor, 0, to_mine[0])
+	check(u.path == [turn, mine_floor], "при новом приказе в пролёте сначала доходят до площадки")
+	var straight := true
+	for tick in 160:
+		colony._move(u, 0.0125)
+		straight = straight and (is_equal_approx(u.pos.x, float(turn.x)) or is_equal_approx(u.pos.y, float(turn.y)))
+		if u.state != Unit.State.MOVE:
+			break
+	check(straight and u.pos == Vector2(mine_floor), "при повороте в шахту юнит движется строго по осям и доходит до цели")
 
 
 ## Шахты над горизонтальным лифтом (и над длинным ходом): из каждой — лестница вниз.
@@ -5560,6 +5579,13 @@ func test_walk_floor_only() -> void:
 		"в середине комнаты по воздуху не стоят")
 	check(colony.pathing.node(Vector2i(r.position.x + 2, r.end.y - 1)), "по полу ходят")
 	var wall := Vector2i(r.position.x, r.end.y - 1)
+	var same_room_ladder := wall + Vector2i.UP
+	var had_ladder := colony.pathing.ladders.has(same_room_ladder)
+	colony.pathing.ladders[same_room_ladder] = true
+	check(not colony.pathing._diagonal_allowed(same_room_ladder, wall + Vector2i.RIGHT),
+		"с лестницы на пол той же комнаты нельзя срезать угол")
+	if not had_ladder:
+		colony.pathing.ladders.erase(same_room_ladder)
 	var tunnel := wall + Vector2i(-1, -1)
 	colony.pathing.ladders[tunnel] = true
 	check(not colony.pathing._diagonal_allowed(tunnel, wall) and not colony.pathing._diagonal_allowed(wall, tunnel),

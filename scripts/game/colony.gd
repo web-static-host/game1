@@ -6468,26 +6468,27 @@ func _move(u: Unit, dt: float) -> void:
 	while budget > 0.0 and u.path_i < u.path.size():
 		if _try_board(u):
 			return
+		var cell := u.path[u.path_i]
+		var last := u.path[u.path_i - 1] if u.path_i > 0 else u.cell()
+		if pathing.portals.has(last) and pathing.portals[last].has(cell):
+			u.pos = Vector2(cell)
+			u.path_i += 1
+			continue
 		# Путь устарел (рухнуло, убрали лестницу) — останавливаемся и ищем заново. Проверяем, когда
 		# гаврик идёт к новой клетке или мир где-то поменялся (раньше — каждый кадр).
 		var nk := _node_key()
 		if u.node_ok_i != u.path_i or u.node_ok_key != nk:
-			var cell := u.path[u.path_i]
 			var bridge_access := (
 				u.task in [Unit.Task.BUILD, Unit.Task.STROLL] and _bridge_plank(project_by_id(u.project_id), cell)
 			)
-			if not pathing.node(cell) and not bridge_access:
+			var cuts_corner := cell.x != last.x and cell.y != last.y and not pathing._diagonal_allowed(last, cell)
+			if cuts_corner or (not pathing.node(cell) and not bridge_access):
 				_drop(u)
 				return
 			u.node_ok_i = u.path_i
 			u.node_ok_key = nk
-		var next := Vector2(u.path[u.path_i])
+		var next := Vector2(cell)
 		var delta := next - u.pos
-		# Шаг через телепорт — мгновенно.
-		if delta.length_squared() > 16.0 and pathing.portals.has(u.cell()):
-			u.pos = next
-			u.path_i += 1
-			continue
 		var climbing := absf(delta.y) > absf(delta.x)
 		var spd := (CLIMB_SPEED if climbing else WALK_SPEED) * jam * u.move_factor() * _track_factor(u, climbing)
 		if u.child:
@@ -7585,8 +7586,7 @@ func _start(u: Unit, task: int, target: Vector2i, stand: Vector2i, pid: int, par
 	u.task_t = game_time
 	u.target = target
 	u.project_id = pid
-	u.path = _lift_route(u.cell(), stand, Pathing.path_to(parents, stand))
-	u.path_i = 0
+	_set_walk_path(u, stand, parents)
 	u.work_t = 0.0
 	u.state = Unit.State.MOVE
 	if pid != 0 and task in [Unit.Task.DIG, Unit.Task.SUPPORT, Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR]:
@@ -7595,6 +7595,20 @@ func _start(u: Unit, task: int, target: Vector2i, stand: Vector2i, pid: int, par
 	var key = _reserve_key(u)
 	if key != null:
 		reserved[key] = u.id
+
+
+## Новый приказ может застать гаврика посреди пролёта. Сначала доводим шаг
+## до центра клетки, прежде чем поворачивать с лестницы в проём.
+func _set_walk_path(u: Unit, stand: Vector2i, parents: Dictionary) -> void:
+	var start := u.cell()
+	u.path = _lift_route(start, stand, Pathing.path_to(parents, stand))
+	if not u.path.is_empty() and pathing.has_structure(start):
+		var offset := u.pos - Vector2(start)
+		var next := u.path[0] - start
+		if (next.x != 0 and not is_zero_approx(offset.y)) or (next.y != 0 and not is_zero_approx(offset.x)):
+			u.path.push_front(start)
+	u.path_i = 0
+	u.node_ok_i = -1
 
 
 func _start_eat(u: Unit, parents: Dictionary, dist: Dictionary) -> void:
@@ -9105,8 +9119,7 @@ func _haul_pickup(u: Unit) -> void:
 		u.carry_amount = 0
 		_drop(u)
 		return
-	u.path = _lift_route(u.cell(), stand, Pathing.path_to(reach[0], stand))
-	u.path_i = 0
+	_set_walk_path(u, stand, reach[0])
 	u.state = Unit.State.MOVE
 
 
@@ -9154,8 +9167,7 @@ func _carry_to(u: Unit, room_id: int, key: String, amount: int) -> void:
 	u.carry_key = key
 	u.carry_amount = amount
 	u.haul_stage = 1
-	u.path = _lift_route(u.cell(), stand, Pathing.path_to(reach[0], stand))
-	u.path_i = 0
+	_set_walk_path(u, stand, reach[0])
 	u.work_t = 0.0
 	u.state = Unit.State.MOVE
 
