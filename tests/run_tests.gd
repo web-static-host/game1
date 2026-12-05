@@ -1823,6 +1823,17 @@ func test_environment_art() -> void:
 	var young := ChunkView.tree_height(ground, 0, 0.05)
 	var middle := ChunkView.tree_height(ground, 0, 0.5)
 	check(young < middle and middle < ChunkView.tree_height(ground, 0, 1.0), "дерево плавно набирает высоту")
+	var tile := ChunkView.TILE
+	var local := Rect2(Vector2.ZERO, Vector2.ONE * tile)
+	var chunk_px := ChunkData.SIZE * tile
+	var right_edge := ChunkView._rock_outline(Rect2(chunk_px - tile, 0.0, tile, tile), 0, 2, Vector2i(-1, 32))
+	var left_edge := ChunkView._rock_outline(local, 0, 8, Vector2i(0, 32))
+	check(right_edge[2].is_equal_approx(left_edge[5] + Vector2(chunk_px, 0))
+		and right_edge[3].is_equal_approx(left_edge[4] + Vector2(chunk_px, 0)), "породы совпадают на вертикальном стыке чанков")
+	var bottom_edge := ChunkView._rock_outline(Rect2(0.0, chunk_px - tile, tile, tile), 0, 4, Vector2i(0, 31))
+	var top_edge := ChunkView._rock_outline(local, 0, 1, Vector2i(0, 32))
+	check(bottom_edge[3].is_equal_approx(top_edge[2] + Vector2(0, chunk_px))
+		and bottom_edge[4].is_equal_approx(top_edge[1] + Vector2(0, chunk_px)), "породы совпадают на горизонтальном стыке чанков")
 
 
 func test_darkness() -> void:

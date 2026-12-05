@@ -34,7 +34,8 @@ const HAZE_H := 14
 const HAZE_FADE := 0.6
 const GAS_COLOR := Color(0.45, 0.85, 0.75)
 ## Густота у земли.
-const HAZE_ALPHA := 0.62
+const HAZE_ALPHA := 0.52
+static var _haze_cloud: GradientTexture2D
 ## Густота дымки по столбцам 0..1 (плавно идёт к 0 над очищенным, к 1 — над ядовитым).
 var _haze := {}
 
@@ -119,6 +120,15 @@ func _draw() -> void:
 ## (корабль, комнаты) не закрывает — внутри воздух свой. Сверху медленно плывут клубы.
 func _draw_haze(a: Vector2i, b: Vector2i, t: float) -> void:
 	var gas: Color = GAS_COLOR
+	if _haze_cloud == null:
+		var gradient := Gradient.new()
+		gradient.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+		gradient.colors = PackedColorArray([Color.WHITE, Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+		_haze_cloud = GradientTexture2D.new()
+		_haze_cloud.gradient = gradient
+		_haze_cloud.fill = GradientTexture2D.FILL_RADIAL
+		_haze_cloud.fill_from = Vector2(0.5, 0.5)
+		_haze_cloud.fill_to = Vector2(1.0, 0.5)
 	var seen := {}
 	for x in range(a.x - 8, b.x + 9):
 		seen[x] = true
@@ -170,7 +180,9 @@ func _draw_haze(a: Vector2i, b: Vector2i, t: float) -> void:
 			var cell := view.local_to_cell(c)
 			if not colony.interior.has(cell) and cell.y < _surface(cell.x):
 				var r := TILE * (1.2 + ph * 1.4)
-				draw_circle(c, r, Color(gas.lightened(0.2), 0.2 * (k_at.get(cell.x, kl) as float)))
+				var radius := Vector2(r * 1.65, r * 0.58)
+				draw_texture_rect(_haze_cloud, Rect2(c - radius, radius * 2.0), false,
+					Color(gas.lightened(0.2), 0.26 * (k_at.get(cell.x, kl) as float)))
 	# Ушедшие с экрана столбцы забываем (появятся снова — сразу в нужном виде).
 	if _haze.size() > 600:
 		for x in _haze.keys():

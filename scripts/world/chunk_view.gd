@@ -7,13 +7,17 @@ extends Node2D
 const SIZE := ChunkData.SIZE
 const TILE := 32.0
 const ROUND := 11.0
-## Толщина почвенного слоя вдоль сглаженной поверхности, в клетках (целый блок:
-## полоска в полклетки читалась как непонятная полоса).
+## Запас для обрезки открытой породы вдоль сглаженной поверхности.
 const SOIL_BAND := 1.0
+const SOIL_BLEND_DEPTH := 3.0
+const LAKE_LAYER := -2
+const SOIL_LAYER := -1
 ## Насколько глубоко (в долях клетки) видна порода от края выработки — целая клетка.
 const FADE := 1.0
 const NEIGHBORS: Array[Vector2i] = [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1), Vector2i(-2, 0), Vector2i(2, 0)]
 const CORNERS: Array[Vector2i] = [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)]
+const ROCK_SIDES: Array[Vector2i] = [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const CELL_CORNERS: Array[Vector2i] = [Vector2i.ZERO, Vector2i.RIGHT, Vector2i.ONE, Vector2i.DOWN]
 const GRASS := Color(0.46, 0.84, 0.26)
 const GRASS_DARK := Color(0.3, 0.66, 0.2)
 const GRASS_HI := Color(0.69, 0.94, 0.38)
@@ -61,6 +65,7 @@ static var _nature_tex := {}
 static var _ground_textures := {}
 static var _edge_tex := {}
 static var _lake_material: ShaderMaterial
+static var _soil_materials := {}
 
 var world: WorldData
 var chunk: ChunkData
@@ -74,11 +79,15 @@ var _parts: Array[Node2D] = []
 var _part_b: Array[MeshBatch] = []
 var _part_meshes: Array = [[], [], [], []]
 var _lake_parts: Array[MeshInstance2D] = [null, null, null, null]
+var _soil_parts: Array[MeshInstance2D] = [null, null, null, null]
+var _surface_rocks: Array
 
 
 func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
 	world = p_world
 	chunk = p_chunk
+	_surface_rocks = world.gen.geo.get("regolith",
+		[Mat.TOPSOIL, Mat.CLAY] if world.gen.planet["plants"] else [Mat.SAND, Mat.GRAVEL])
 	for i in 4:
 		var n := Node2D.new()
 		add_child(n)
@@ -237,22 +246,30 @@ func _draw_part(i: int) -> void:
 	_draw_cells((i & 1) * PART, (i >> 1) * PART)
 	# Сетки держим, пока четверть не перерисуют: без ссылки они освободятся до отрисовки.
 	_part_meshes[i] = _b.build()
-	var lake := _lake_parts[i]
-	if not _part_meshes[i].is_empty() and _part_meshes[i][0][3] < 0:
-		if lake == null:
-			lake = MeshInstance2D.new()
-			lake.z_index = -1
-			lake.material = _lake_shader()
-			_lake_parts[i] = lake
-			add_child(lake)
-		lake.mesh = _part_meshes[i].pop_front()[0]
-	elif lake != null:
-		lake.mesh = null
-	_b.render(_parts[i], _part_meshes[i])
+	var meshes: Array = _part_meshes[i]
+	_draw_ground_mesh(meshes, _lake_parts, i, LAKE_LAYER, _lake_shader)
+	_draw_ground_mesh(meshes, _soil_parts, i, SOIL_LAYER, _soil_shader)
+	_b.render(_parts[i], meshes)
+
+
+func _draw_ground_mesh(meshes: Array, parts: Array[MeshInstance2D], i: int, layer: int, shader: Callable) -> void:
+	var part := parts[i]
+	if meshes.is_empty() or floori(float(meshes[0][3]) / 10.0) != layer:
+		if part != null:
+			part.mesh = null
+		return
+	if part == null:
+		part = MeshInstance2D.new()
+		part.z_index = layer
+		part.material = shader.call()
+		parts[i] = part
+		add_child(part)
+	part.mesh = meshes.pop_front()[0]
 
 
 func _draw_cells(lx0: int, ly0: int) -> void:
 	var gen := world.gen
+	var has_plants: bool = gen.planet["plants"]
 	var x0 := chunk.cx * SIZE
 	var y0 := chunk.cy * SIZE
 	for lx in range(lx0, lx0 + PART):
@@ -260,49 +277,50 @@ func _draw_cells(lx0: int, ly0: int) -> void:
 		var surf := gen.surface_y(x)
 		# Плавный рельеф: верх земли — ломаная через центры столбцов, а не ступеньки.
 		var line := _surface_line(x, surf)
-		var band_to := ceili(maxf(line.x, line.z) + SOIL_BAND) if not line.is_zero_approx() else surf
-		# Почва под травой — тем же тоном, что и земля ниже: первый блок не отличается от остальных.
-		var soil := fog_color(0, gen.tint(x, surf))
+		var smooth := line.is_finite()
+		var bottom_y := maxf(line.x, maxf(line.y, line.z))
+		var band_to := ceili(maxf(line.x, line.z) + SOIL_BAND) if smooth else surf
+		var soil_to := bottom_y + SOIL_BLEND_DEPTH
+		var exposed_to := maxi(surf + 1, ceili(2.0 * maxf(line.x, line.z) - surf)) if smooth else surf
+		var water_level := gen.water_level(x)
 		for ly in range(ly0, ly0 + PART):
 			var y := y0 + ly
-			if y < surf:
-				if chunk.mat[ChunkData.idx(lx, ly)] == Mat.WATER:
-					# Озеро — под каймой земли (её рисуют поверх у берега).
-					_b.layer = -1
-					_draw_water(lx, ly, x, y)
-					_b.layer = 0
-				if not line.is_zero_approx() and y + 1 > minf(line.x, line.z):
-					var sr := Rect2(lx * TILE, ly * TILE, TILE, TILE)
-					_draw_clipped(lx, ly, line, fog_color(0, gen.tint(x, y)), FOG)
-					for poly in Geometry2D.intersect_polygons(_band_poly(lx, ly, line), _rect_poly(sr)):
-						_fill_poly(poly, soil, FOG)
-				continue # небо рисует фон
 			var i := ChunkData.idx(lx, ly)
 			var f := chunk.flags[i]
 			var m := chunk.mat[i]
+			# Вода должна закрывать просвет, который появляется там, где плавный
+			# визуальный склон отрезает угол твёрдой клетки со стороны озера.
+			var shore := (y >= surf and smooth and y < bottom_y and y >= water_level
+				and f & ChunkData.F_DUG == 0 and Mat.is_solid(m))
+			if (y < surf and m == Mat.WATER) or shore:
+				_b.layer = LAKE_LAYER
+				_draw_water(lx, ly, x, y, water_level)
+				_b.layer = 0
+			if y < surf:
+				if smooth and y + 1 > minf(line.x, line.z):
+					_draw_soil_cell(lx, ly, line, water_level)
+				continue # небо рисует фон
 			var v := gen.tint(x, y)
 			var r := Rect2(lx * TILE, ly * TILE, TILE, TILE)
 			var depth := y - surf
-			if y < band_to and f & ChunkData.F_DUG == 0 and Mat.is_solid(m):
-				var submerged := gen.water_level(x) < surf
-				# Что под травой — неизвестно: видна только полоса почвы в полблока.
-				_draw_clipped(lx, ly, line, fog_color(depth, v), FOG)
-				var band := _band_poly(lx, ly, line)
-				for poly in Geometry2D.intersect_polygons(band, _rect_poly(r)):
-					_fill_poly(poly, soil, FOG)
-				if f & ChunkData.F_REVEALED:
-					# Вскрытая порода — тоже только ниже линии земли, иначе торчат углы.
-					var clip := clip_below(lx * TILE, ly * TILE, TILE, _line_px(ly, line))
-					if clip.is_empty():
-						clip = PackedVector2Array([Vector2.ZERO]) # клетка целиком над землёй — каймы нет
-					if clip.size() >= 3:
-						var surface_color := _terrain_color(lx, ly, m, v)
-						if submerged:
-							surface_color = surface_color.lerp(Color(0.35, 0.35, 0.25), 0.42)
-						_fill_poly(clip, surface_color, m)
-				if y == surf:
-					if not submerged and gen.planet["plants"]:
+			if smooth and y < soil_to and f & ChunkData.F_DUG == 0:
+				# Видимая от природы кромка рисуется как грунт. Вскрытые пласты и выработки
+				# сохраняют свои фактуры, даже если находятся рядом с поверхностью.
+				var weathered := m in _surface_rocks or (has_plants and (m == Mat.SAND or m == Mat.GRAVEL))
+				if f & ChunkData.F_REVEALED == 0 or weathered and y < exposed_to:
+					_draw_soil_cell(lx, ly, line, water_level)
+					if y == surf and water_level >= surf and has_plants:
 						_draw_smooth_grass(lx, ly, line, x)
+					continue
+			if y < band_to and f & ChunkData.F_DUG == 0 and Mat.is_solid(m):
+				var submerged := water_level < surf
+				# Уже вскрытые пласты обрезаем по склону, чтобы камни не торчали над землёй.
+				var surface_color := _terrain_color(lx, ly, m, v)
+				if submerged:
+					surface_color = surface_color.lerp(Color(0.35, 0.35, 0.25), 0.42)
+				_draw_clipped(lx, ly, line, surface_color, m)
+				if y == surf and not submerged and has_plants:
+					_draw_smooth_grass(lx, ly, line, x)
 				continue
 			if f & ChunkData.F_REVEALED == 0:
 				_fill_rect(r, fog_color(depth, v), FOG)
@@ -392,12 +410,11 @@ func _draw_solid_cell(lx: int, ly: int, r: Rect2, m: int, v: float, x: int, y: i
 		mask |= 4
 	if open_d and open_l:
 		mask |= 8
-	# Открытая порода — целым блоком и одинаково, у выработки и дальше (геологоразведка);
-	# выступ между выработками, открытый с двух сторон, — со скруглёнными углами.
-	if mask == 0:
+	var seams := _rock_seams(lx, ly, x, y, m)
+	if mask == 0 and seams == 0:
 		_fill_rect(r, base, m)
 	else:
-		_fill_poly(_rounded_rect(r, mask), base, m)
+		_fill_poly(_rock_outline(r, mask, seams, Vector2i(x, y)), base, m)
 
 	# Тени по краям, обращённым к пустоте.
 	var shade := base.darkened(0.28)
@@ -553,25 +570,55 @@ static func _along(line: Array, t: float) -> Vector2:
 	return b
 
 
-## Прямоугольник со скруглёнными углами по маске (1=лв, 2=пв, 4=пн, 8=лн).
-static func _rounded_rect(r: Rect2, mask: int) -> PackedVector2Array:
-	var pts := PackedVector2Array()
-	var corners := [
-		[r.position, Vector2(1, 1), PI, 1],
-		[Vector2(r.end.x, r.position.y), Vector2(-1, 1), PI * 1.5, 2],
-		[r.end, Vector2(-1, -1), 0.0, 4],
-		[Vector2(r.position.x, r.end.y), Vector2(1, -1), PI * 0.5, 8],
-	]
-	for c in corners:
-		var p: Vector2 = c[0]
-		if mask & c[3] == 0:
-			pts.append(p)
+## Два открытых пласта делят один неровный контур. Кромки выработок и
+## границы разведанной области продолжают совпадать с сеткой мира.
+func _rock_seams(lx: int, ly: int, x: int, y: int, m: int) -> int:
+	var seams := 0
+	for i in ROCK_SIDES.size():
+		var side := ROCK_SIDES[i]
+		var f := _flags_at(lx + side.x, ly + side.y)
+		if f < 0 or f & ChunkData.F_REVEALED == 0 or f & ChunkData.F_DUG:
 			continue
-		var center: Vector2 = p + c[1] * ROUND
-		var a0: float = c[2]
-		for s in 6:
-			var t := a0 + float(s) / 5.0 * PI * 0.5
-			pts.append(center + Vector2(cos(t), sin(t)) * ROUND)
+		var other := _mat_at(lx + side.x, ly + side.y)
+		if other == m or not Mat.is_solid(other):
+			continue
+		# Вблизи поверхности соседняя клетка может отрисовываться по сглаженной линии.
+		var gen := world.gen
+		var nx := x + side.x
+		var lowest_surface := maxi(gen.surface_y(x), gen.surface_y(nx))
+		lowest_surface = maxi(lowest_surface, gen.surface_y(mini(x, nx) - 1))
+		lowest_surface = maxi(lowest_surface, gen.surface_y(maxi(x, nx) + 1))
+		if mini(y, y + side.y) > lowest_surface:
+			seams |= 1 << i
+	return seams
+
+
+## Контур клетки: углы закругляются у выработок, а стыки соседних пород
+## используют одни и те же точки в мировых координатах.
+static func _rock_outline(r: Rect2, mask: int, seams: int, cell: Vector2i) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in CELL_CORNERS.size():
+		var corner := CELL_CORNERS[i]
+		var p := r.position + Vector2(corner) * r.size
+		if mask & (1 << i) == 0:
+			pts.append(p)
+		else:
+			var center := p + Vector2(Vector2i.ONE - 2 * corner) * ROUND
+			for s in 6:
+				var t := PI + (i + float(s) / 5.0) * PI * 0.5
+				pts.append(center + Vector2(cos(t), sin(t)) * ROUND)
+		if seams & (1 << i):
+			var next := CELL_CORNERS[(i + 1) % CELL_CORNERS.size()]
+			var end := r.position + Vector2(next) * r.size
+			var anchor := cell + (corner if i < 2 else next)
+			var horizontal := i % 2 == 0
+			var across := Vector2.DOWN if horizontal else Vector2.RIGHT
+			var start := p if i < 2 else end
+			var finish := end if i < 2 else p
+			for s in [1, 2]:
+				var sample: int = s if i < 2 else 3 - s
+				var jitter := (WorldGen.hash01(anchor.x, anchor.y, 641 + sample * 2 + i % 2) - 0.5) * 13.0
+				pts.append(start.lerp(finish, sample / 3.0) + across * jitter)
 	return pts
 
 
@@ -745,7 +792,7 @@ static func _draw_mark(canvas: Object, p: Vector2) -> void:
 func _surface_line(x: int, surf: int) -> Vector3:
 	var top := world.get_flags(x, surf) if world.has_chunk(x >> ChunkData.SHIFT, surf >> ChunkData.SHIFT) else 0
 	if top & ChunkData.F_DUG:
-		return Vector3.ZERO
+		return Vector3.INF
 	var gen := world.gen
 	return Vector3((gen.surface_y(x - 1) + surf) * 0.5, surf, (surf + gen.surface_y(x + 1)) * 0.5)
 
@@ -764,9 +811,10 @@ func _line_px(ly: int, line: Vector3) -> Vector3:
 
 
 ## Полигон: квадрат клетки, обрезанный сверху ломаной (x0,l.x)-(xm,l.y)-(x1,l.z).
-static func clip_below(x0: float, top: float, size: float, l: Vector3) -> PackedVector2Array:
+static func clip_below(x0: float, top: float, size: float, l: Vector3, width := 0.0) -> PackedVector2Array:
 	var bottom := top + size
-	var xs := [x0, x0 + size * 0.5, x0 + size]
+	var w := width if width > 0 else size
+	var xs := [x0, x0 + w * 0.5, x0 + w]
 	var ls := [l.x, l.y, l.z]
 	var upper: Array[Vector2] = []
 	for seg in 2:
@@ -795,7 +843,7 @@ static func clip_below(x0: float, top: float, size: float, l: Vector3) -> Packed
 	for p in upper:
 		if poly.is_empty() or not poly[poly.size() - 1].is_equal_approx(p):
 			poly.append(p)
-	var br := Vector2(x0 + size, bottom)
+	var br := Vector2(x0 + w, bottom)
 	var bl := Vector2(x0, bottom)
 	if not poly[poly.size() - 1].is_equal_approx(br):
 		poly.append(br)
@@ -808,15 +856,6 @@ func _draw_smooth_grass(lx: int, ly: int, line: Vector3, x: int) -> void:
 	var l := _line_px(ly, line)
 	var x0 := lx * TILE
 	_grass_cap([Vector2(x0, l.x), Vector2(x0 + TILE * 0.5, l.y), Vector2(x0 + TILE, l.z)], x)
-
-
-func _band_poly(lx: int, ly: int, line: Vector3) -> PackedVector2Array:
-	var l := _line_px(ly, line)
-	var d := SOIL_BAND * TILE
-	var x0 := lx * TILE
-	return PackedVector2Array([
-		Vector2(x0, l.x), Vector2(x0 + TILE * 0.5, l.y), Vector2(x0 + TILE, l.z),
-		Vector2(x0 + TILE, l.z + d), Vector2(x0 + TILE * 0.5, l.y + d), Vector2(x0, l.x + d)])
 
 
 static func _rect_poly(r: Rect2) -> PackedVector2Array:
@@ -858,6 +897,51 @@ func _draw_fluid(lx: int, ly: int, r: Rect2, m: int) -> void:
 const WATER_TOP := Color(0.55, 0.82, 1.0, 0.98)
 
 
+func _soil_shader() -> ShaderMaterial:
+	var gen := world.gen
+	var key := [gen.planet_id, _surface_rocks]
+	var material: ShaderMaterial = _soil_materials.get(key)
+	if material == null:
+		material = ShaderMaterial.new()
+		material.shader = preload("res://shaders/surface_soil.gdshader")
+		material.set_shader_parameter("fog", _rock_tex[FOG])
+		material.set_shader_parameter("sand", _rock_tex[Mat.SAND])
+		material.set_shader_parameter("primary_rock", _rock_tex[_surface_rocks[0]])
+		material.set_shader_parameter("secondary_rock", _rock_tex[_surface_rocks[1]])
+		material.set_shader_parameter("soil_color", Vector3(FOG_TOP.r, FOG_TOP.g, FOG_TOP.b))
+		material.set_shader_parameter("earth", gen.planet_id == "earth")
+		var planet_tint: Color = gen.geo.get("palette", Color.WHITE)
+		for i in 2:
+			var shade := Mat.color(_surface_rocks[i]) * planet_tint
+			material.set_shader_parameter("rock_color_%d" % i, Vector3(shade.r, shade.g, shade.b))
+		_soil_materials[key] = material
+	return material
+
+
+func _draw_soil_cell(lx: int, ly: int, line: Vector3, water_level: int) -> void:
+	var l := _line_px(ly, line)
+	var heights := [l.x, l.y, l.z]
+	var half := TILE * 0.5
+	var water := float(water_level - chunk.cy * SIZE)
+	_b.layer = SOIL_LAYER
+	for i in 2:
+		var x := lx * TILE + i * half
+		var a: float = heights[i]
+		var b: float = heights[i + 1]
+		var pts := clip_below(x, ly * TILE, TILE, Vector3(a, (a + b) * 0.5, b), half)
+		if pts.size() < 3:
+			continue
+		var colors := PackedColorArray()
+		var uv := PackedVector2Array()
+		for p in pts:
+			var ground := lerpf(a, b, (p.x - x) / half) / TILE
+			colors.append(Color(clampf((p.y / TILE - ground) / 8.0, 0.0, 1.0),
+				clampf(0.5 + (ground - water) / 12.0, 0.0, 1.0), 0.0))
+			uv.append(p / ROCK_PERIOD)
+		_b.draw_polygon(pts, colors, uv)
+	_b.layer = 0
+
+
 ## Волны рисуются шейдером по неизменным сеткам, в том числе при остановленной камере.
 static func _lake_shader() -> ShaderMaterial:
 	if _lake_material == null:
@@ -868,10 +952,9 @@ static func _lake_shader() -> ShaderMaterial:
 	return _lake_material
 
 
-func _draw_water(lx: int, ly: int, x: int, y: int) -> void:
+func _draw_water(lx: int, ly: int, x: int, y: int, level: int) -> void:
 	var r := Rect2(lx * TILE, ly * TILE, TILE, TILE)
 	var gen := world.gen
-	var level := gen.water_level(x)
 	var depth := clampf((y - level) / 16.0, 0.0, 1.0)
 	var below := clampf((y + 1 - level) / 16.0, 0.0, 1.0)
 	var mid := gen.surface_y(x)
