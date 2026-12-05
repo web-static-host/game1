@@ -43,12 +43,12 @@ enum Mode { LOOK, TUNNEL, ROOM, BRIDGE, SEND, MINE, LIFT, CARGO_LIFT, DRILL, DRI
 const TOOLS := [
 	[Mode.TUNNEL, "tunnel", "Тоннель"],
 	[Mode.MINE, "mine", "Шахта"],
-	[Mode.BRIDGE, "bridge", "Мост"],
+	[Mode.BRIDGE, "bridge", "Мост / пристань"],
 	[Mode.LIFT, "lift", "Лифт"],
 	[Mode.CARGO_LIFT, "cargo_lift", "Грузовой лифт"],
 	[Mode.DRILL, "drill", "Бур"],
-	[Mode.DRILL_LIFT, "drill", "Бур-лифт"],
-	[Mode.PROBE, "drill", "Геоскважина"],
+	[Mode.DRILL_LIFT, "drill_lift", "Бур-лифт"],
+	[Mode.PROBE, "probe", "Геоскважина"],
 ]
 ## Плиток комнат в ряду меню стройки.
 const ROOM_COLS := 10
@@ -288,7 +288,6 @@ func _build_top(column: VBoxContainer) -> void:
 	_date = _label("", 19, Color.WHITE)
 	_date.add_theme_font_override("font", Fonts.black())
 	_status = _label("", 16, MUTED)
-	var version := _label("v" + str(ProjectSettings.get_setting("application/config/version", "dev")), 13, Color(1, 1, 1, 0.4))
 	# Строка даты: значок погоды слева от текста.
 	var date_row := HBoxContainer.new()
 	date_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -304,9 +303,8 @@ func _build_top(column: VBoxContainer) -> void:
 	date_row.add_child(_weather)
 	date_row.add_child(_date)
 	right.add_child(date_row)
-	# Погода, высота и версия на верхней плашке не нужны — только дата (подписи остаются
-	# скрытыми: их обновляет игра).
-	for l in [_date, _status, version]:
+	right.add_child(_status)
+	for l in [_date, _status]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_status.visible = false
 
@@ -414,7 +412,7 @@ func _fit_top() -> void:
 func _top_h() -> float:
 	if _top_panel == null:
 		return TOP_H
-	return maxf(TOP_H, _top_panel.position.y + EDGE_TOP + _top_panel.size.y - 12.0)
+	return maxf(TOP_H, EDGE_TOP + maxf(_top_panel.size.y, _date_panel.size.y) - 8.0)
 
 
 func _chip_plain(glyph: String, text: String, col: Color) -> HBoxContainer:
@@ -436,9 +434,13 @@ func set_date(text: String, weather := "") -> void:
 		_weather.visible = false
 
 
-## Высотомер (глубина или высота камеры).
+## Пояснение, когда фактическая скорость ниже выбранной.
 func set_status(text: String) -> void:
+	if _status.text == text:
+		return
 	_status.text = text
+	_status.visible = not text.is_empty()
+	_fit_top.call_deferred()
 
 
 # --- Низ: карточка, подменю стройки, кнопки ------------------------------------------------
@@ -620,7 +622,7 @@ func _hide_build_row() -> void:
 
 
 func set_science_available(on: bool) -> void:
-	_science_btn.set_badge("warning" if on else "")
+	_science_btn.set_badge("research_ready" if on else "")
 
 
 ## Открыто только одно окно: карточка, меню, подменю стройки или новая игра.
@@ -1174,6 +1176,7 @@ func _fill_header(spec: Dictionary) -> void:
 	_head_icon_bg.visible = not glyph.is_empty() and not spec.has("room")
 	_head_icon.glyph = glyph
 	var room: Dictionary = spec.get("room", {})
+	_mid.size_flags_vertical = Control.SIZE_EXPAND_FILL if _room_mode else Control.SIZE_FILL
 	var tex_path: String = room.get("tex", "")
 	_head_tex.texture = load(tex_path) if not tex_path.is_empty() and ResourceLoader.exists(tex_path) else null
 	_head_tex.visible = _head_tex.texture != null
@@ -1514,7 +1517,7 @@ func _build_room_left(room: Dictionary, conds: Array, warns: Array = []) -> void
 			var c: Array = it.duplicate()
 			c[0] = it[0] if i == 0 else ""
 			c[1] = parts[i]
-			flow.add_child(_chip(c, false))
+			flow.add_child(_chip(c, false, colw - 20.0))
 	_room_left.add_child(_clip_panel(_box(Color(1, 1, 1, 0.04), 14, 10), cv))
 
 
@@ -1934,7 +1937,7 @@ func _row(row: Dictionary) -> Control:
 				col.add_child(l)
 			return h
 		"stats":
-			# Характеристики двумя столбцами: подпись и полоска (100% — середина).
+			# Число относительно обычного гаврика. Полосы оставляем для потребностей.
 			var grid := GridContainer.new()
 			grid.columns = 2
 			grid.add_theme_constant_override("h_separation", 14)
@@ -1952,11 +1955,11 @@ func _row(row: Dictionary) -> Control:
 				var c := Color(0.45, 0.8, 0.4) if good else Color(0.92, 0.45, 0.3)
 				if absf(v - 1.0) < 0.01:
 					c = Color(0.55, 0.6, 0.7)
-				var bar := BarView.make(v / 2.0, c, "%d%%" % roundi(v * 100.0))
-				# Полоска тянется на остаток ячейки (в узкой колонке не распирает карточку).
-				bar.custom_minimum_size = Vector2(70, 22)
-				bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				cell.add_child(bar)
+				var value := _label("%d%%" % roundi(v * 100.0), 16, c.lightened(0.35))
+				value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				value.custom_minimum_size.x = 53.0
+				value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cell.add_child(value)
 				grid.add_child(cell)
 			return grid
 		"resources", "chips":
@@ -1978,7 +1981,7 @@ func _row(row: Dictionary) -> Control:
 
 
 ## Плашка: ресурс [ключ, есть, нужно (-1 — без «из»), хватает] или текст [значок, текст, цвет?].
-func _chip(item: Array, resource: bool) -> Control:
+func _chip(item: Array, resource: bool, max_width := 0.0) -> Control:
 	var p := PanelContainer.new()
 	var ok := true
 	if resource:
@@ -1995,7 +1998,13 @@ func _chip(item: Array, resource: bool) -> Control:
 		var col: Color = item[2] if item.size() > 2 else Color.WHITE
 		if not str(item[0]).is_empty():
 			h.add_child(IconView.make("", 20, item[0], col))
-		h.add_child(_label(item[1], 17, col))
+		var label := _label(item[1], 17, col)
+		if max_width > 0.0:
+			var space := max_width - (12.0 if str(item[0]).is_empty() else 37.0)
+			if Fonts.bold().get_string_size(item[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x > space:
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				label.custom_minimum_size.x = space
+		h.add_child(label)
 	return p
 
 
@@ -3221,7 +3230,7 @@ func _fill_tree_detail() -> void:
 		if it["id"] == _tree_selected:
 			sel = it
 	if sel == null:
-		var hint := _label("Нажмите на исследование, чтобы прочитать и начать.\n\nЛистайте дерево пальцем: левее — основы, правее — то, что открывается после них.\n\nЗелёное — изучено, синее — изучается, с оранжевой рамкой — можно начать. Переключились на другое — начатое ставится на паузу, очки не пропадают.", 16, MUTED)
+		var hint := _label("Нажмите на исследование, чтобы прочитать и начать.\n\nПеретаскивайте дерево по горизонтали и вертикали. Справа — следующие технологии, ниже — другие ветки.\n\nЗелёное — изучено, синее — изучается, с оранжевой рамкой — доступно. При смене исследования очки сохраняются.", 16, MUTED)
 		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		hint.custom_minimum_size = Vector2(320, 0)
 		_tree_detail.add_child(hint)
@@ -4338,7 +4347,7 @@ func _choice_option(o: Dictionary, w: float, cb: Callable, h := CHOICE_H) -> Pan
 		note_col = Color(1, 0.75, 0.45)
 		var sub: String = o.get("sub", "")
 		if not sub.is_empty():
-			note = sub
+			note = sub + ("\nСейчас" if cur else "")
 			note_col = Color(1, 0.88, 0.45)
 	# Пометка — до двух строк, переносится, не обрезается.
 	var nl := _label(note, 15, note_col)
@@ -4370,6 +4379,12 @@ func show_message(title: String, text: String) -> void:
 	_dialog_title.text = title
 	_dialog_text.text = text
 	_dialog.visible = true
+
+
+func clear_notifications() -> void:
+	for notification in _log.get_children():
+		_log.remove_child(notification)
+		notification.queue_free()
 
 
 func log_event(text: String, kind: String = "info", at: Variant = null) -> void:

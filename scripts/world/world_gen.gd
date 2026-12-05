@@ -337,6 +337,15 @@ func water_level(x: int) -> int:
 	return int(l["level"]) if not l.is_empty() else (1 << 30)
 
 
+## Визуальный профиль дна между клетками. У самой воды совпадает с берегом.
+func lakebed_y(x: int, surface: int, level: int) -> float:
+	var depth := surface - level
+	if depth <= 0:
+		return surface
+	var neighbors := (surface_y(x - 1) + surface_y(x + 1)) * 0.5
+	return surface + clampf(neighbors - surface, -1.0, 1.0) * smoothstep(0.0, 3.0, depth) * 0.62
+
+
 ## Сглаженная линия поверхности (для отрисовки): ломаная через центры столбцов.
 ## fx — координата в клетках (дробная), результат — y верха земли в клетках.
 func surface_smooth(fx: float) -> float:

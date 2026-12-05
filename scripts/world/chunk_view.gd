@@ -33,6 +33,7 @@ static var season_art := 0
 ## её деревьев (прозрачный — земная листва по временам года).
 static var palette := Color(1, 1, 1)
 static var leaf := Color(0, 0, 0, 0)
+static var ice_crust := 0.0
 ## Неразведанная земля — тёплый землистый тон, как на прототипе (поверх — общая фактура
 ## почвы): что внутри, не видно, пока не вскопают.
 const FOG_TOP := Color(0.51, 0.3, 0.18)
@@ -158,6 +159,9 @@ func _is_open(lx: int, ly: int) -> bool:
 
 static func fog_color(depth: int, v: float) -> Color:
 	var c := FOG_TOP.lerp(FOG_DEEP, clampf(depth / 1500.0, 0.0, 1.0))
+	if ice_crust > 0.0:
+		c = c.lerp(Color(0.34, 0.45, 0.56).lerp(Color(0.23, 0.33, 0.43),
+			clampf(depth / ice_crust, 0.0, 1.0)), 1.0 - smoothstep(ice_crust * 0.7, ice_crust * 1.4, depth))
 	if depth > 3000:
 		c = c.lerp(FOG_HOT, clampf((depth - 3000) / 30000.0, 0.0, 0.8))
 	# Почти однотонно: заметные оттенки по клеткам дают «квадраты».
@@ -275,14 +279,16 @@ func _draw_cells(lx0: int, ly0: int) -> void:
 	for lx in range(lx0, lx0 + PART):
 		var x := x0 + lx
 		var surf := gen.surface_y(x)
+		var water_level := gen.water_level(x)
 		# Плавный рельеф: верх земли — ломаная через центры столбцов, а не ступеньки.
-		var line := _surface_line(x, surf)
+		var line := _surface_line(x, surf, water_level)
 		var smooth := line.is_finite()
 		var bottom_y := maxf(line.x, maxf(line.y, line.z))
 		var band_to := ceili(maxf(line.x, line.z) + SOIL_BAND) if smooth else surf
 		var soil_to := bottom_y + SOIL_BLEND_DEPTH
 		var exposed_to := maxi(surf + 1, ceili(2.0 * maxf(line.x, line.z) - surf)) if smooth else surf
-		var water_level := gen.water_level(x)
+		if smooth and water_level < bottom_y:
+			exposed_to = maxi(exposed_to, maxi(gen.surface_y(x - 1), gen.surface_y(x + 1)))
 		for ly in range(ly0, ly0 + PART):
 			var y := y0 + ly
 			var i := ChunkData.idx(lx, ly)
@@ -789,12 +795,18 @@ static func _draw_mark(canvas: Object, p: Vector2) -> void:
 
 ## Линия поверхности над столбцом x в клетках: (левый край, центр, правый край).
 ## Нулевой вектор — сглаживание не нужно (поверхность раскопана).
-func _surface_line(x: int, surf: int) -> Vector3:
+func _surface_line(x: int, surf: int, water_level: int) -> Vector3:
 	var top := world.get_flags(x, surf) if world.has_chunk(x >> ChunkData.SHIFT, surf >> ChunkData.SHIFT) else 0
 	if top & ChunkData.F_DUG:
 		return Vector3.INF
 	var gen := world.gen
-	return Vector3((gen.surface_y(x - 1) + surf) * 0.5, surf, (surf + gen.surface_y(x + 1)) * 0.5)
+	var left := gen.surface_y(x - 1)
+	var right := gen.surface_y(x + 1)
+	if water_level <= maxi(surf, maxi(left, right)):
+		var bed := gen.lakebed_y(x, surf, water_level)
+		return Vector3((gen.lakebed_y(x - 1, left, gen.water_level(x - 1)) + bed) * 0.5,
+			bed, (bed + gen.lakebed_y(x + 1, right, gen.water_level(x + 1))) * 0.5)
+	return Vector3((left + surf) * 0.5, surf, (surf + right) * 0.5)
 
 
 ## Рисует часть клетки ниже линии поверхности.
@@ -908,7 +920,8 @@ func _soil_shader() -> ShaderMaterial:
 		material.set_shader_parameter("sand", _rock_tex[Mat.SAND])
 		material.set_shader_parameter("primary_rock", _rock_tex[_surface_rocks[0]])
 		material.set_shader_parameter("secondary_rock", _rock_tex[_surface_rocks[1]])
-		material.set_shader_parameter("soil_color", Vector3(FOG_TOP.r, FOG_TOP.g, FOG_TOP.b))
+		var hidden := fog_color(0, 0.5)
+		material.set_shader_parameter("soil_color", Vector3(hidden.r, hidden.g, hidden.b))
 		material.set_shader_parameter("earth", gen.planet_id == "earth")
 		var planet_tint: Color = gen.geo.get("palette", Color.WHITE)
 		for i in 2:
@@ -921,20 +934,27 @@ func _soil_shader() -> ShaderMaterial:
 func _draw_soil_cell(lx: int, ly: int, line: Vector3, water_level: int) -> void:
 	var l := _line_px(ly, line)
 	var heights := [l.x, l.y, l.z]
-	var half := TILE * 0.5
+	# Округляем переломы дна, сохраняя общую точку у соседних столбцов.
+	if float(water_level - chunk.cy * SIZE) * TILE < maxf(l.y, maxf(l.x, l.z)):
+		var rise := l.y - l.x
+		var fall := l.z - l.y
+		var tangent := 2.0 * rise * fall / (rise + fall) if rise * fall > 0.0 else 0.0
+		heights = [l.x, (l.x + l.y) * 0.5 + (rise - tangent) * 0.125, l.y,
+			(l.y + l.z) * 0.5 + (tangent - fall) * 0.125, l.z]
+	var width := TILE / (heights.size() - 1)
 	var water := float(water_level - chunk.cy * SIZE)
 	_b.layer = SOIL_LAYER
-	for i in 2:
-		var x := lx * TILE + i * half
+	for i in heights.size() - 1:
+		var x := lx * TILE + i * width
 		var a: float = heights[i]
 		var b: float = heights[i + 1]
-		var pts := clip_below(x, ly * TILE, TILE, Vector3(a, (a + b) * 0.5, b), half)
+		var pts := clip_below(x, ly * TILE, TILE, Vector3(a, (a + b) * 0.5, b), width)
 		if pts.size() < 3:
 			continue
 		var colors := PackedColorArray()
 		var uv := PackedVector2Array()
 		for p in pts:
-			var ground := lerpf(a, b, (p.x - x) / half) / TILE
+			var ground := lerpf(a, b, (p.x - x) / width) / TILE
 			colors.append(Color(clampf((p.y / TILE - ground) / 8.0, 0.0, 1.0),
 				clampf(0.5 + (ground - water) / 12.0, 0.0, 1.0), 0.0))
 			uv.append(p / ROCK_PERIOD)

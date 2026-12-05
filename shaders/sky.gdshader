@@ -35,15 +35,13 @@ float h01(float i, float salt) {
 	return hash(vec2(i * 0.6180339 + salt * 17.13, world_seed * 0.731 + salt * 3.7));
 }
 
-// Две версии слоя в атласе. Случайные варианты и отражения совпадают при той же камере.
+// Две версии слоя с общими краями. Ориентация слоя едина по всей длине,
+// чтобы соседние участки не образовывали зеркальные вершины.
 vec4 layer_uv(float lx, float above, vec3 geo, float salt) {
 	float t = lx / geo.x;
 	float tile = floor(t);
 	float u = fract(t);
-	float variant = step(0.5, h01(tile, salt));
-	if (h01(tile + 0.5, salt + 5.0) > 0.5) {
-		u = 1.0 - u;
-	}
+	float variant = mod(tile + step(0.5, h01(0.0, salt)), 2.0);
 	return vec4(u, 1.0 - (above - geo.y) / geo.z, variant, t);
 }
 

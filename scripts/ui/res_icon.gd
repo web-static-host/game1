@@ -239,6 +239,10 @@ static func draw_glyph(ci: CanvasItem, name: String, c: Vector2, r: float, col: 
 			for k in 2:
 				var y := r * (0.55 + k * 0.25)
 				ci.draw_line(c + Vector2(-r * 0.8, y), c + Vector2(r * 0.8, y), Color(col, 0.6), w * 0.7)
+		"research_ready":
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(0, -r), c + Vector2(r * 0.27, -r * 0.27),
+				c + Vector2(r, 0), c + Vector2(r * 0.27, r * 0.27), c + Vector2(0, r),
+				c + Vector2(-r * 0.27, r * 0.27), c + Vector2(-r, 0), c + Vector2(-r * 0.27, -r * 0.27)]), col)
 		"flask":
 			ci.draw_line(c + Vector2(-r * 0.25, -r * 0.8), c + Vector2(r * 0.25, -r * 0.8), col, w)
 			ci.draw_colored_polygon(PackedVector2Array([
@@ -284,6 +288,16 @@ static func draw_glyph(ci: CanvasItem, name: String, c: Vector2, r: float, col: 
 			for k in 3:
 				var y := -r * 0.05 + k * r * 0.28
 				ci.draw_line(c + Vector2(-r * 0.32 + k * r * 0.1, y), c + Vector2(r * 0.32 - k * r * 0.1, y + r * 0.12), Color(0.1, 0.1, 0.12), w * 0.7)
+		"drill_lift":
+			ci.draw_rect(Rect2(c + Vector2(-r * 0.69, -r * 0.83), Vector2(r * 1.38, r * 1.02)), col, false, w)
+			ci.draw_line(c + Vector2(-r * 0.26, -r * 0.33), c + Vector2(r * 0.26, -r * 0.33), col, w)
+			ci.draw_colored_polygon(PackedVector2Array([c + Vector2(-r * 0.45, r * 0.16),
+				c + Vector2(r * 0.45, r * 0.16), c + Vector2(0, r * 0.97)]), col)
+		"probe":
+			ci.draw_polyline(PackedVector2Array([c + Vector2(-r * 0.79, r * 0.73),
+				c + Vector2(0, -r * 0.74), c + Vector2(r * 0.79, r * 0.73)]), col, w)
+			ci.draw_line(c + Vector2(0, -r * 0.32), c + Vector2(0, r * 0.92), col, w)
+			ci.draw_line(c + Vector2(-r * 0.53, r * 0.30), c + Vector2(r * 0.53, r * 0.30), col, w)
 		"lift", "cargo_lift":
 			# Шахта с кабиной и стрелками вверх-вниз; у грузового — ящик в кабине.
 			ci.draw_rect(Rect2(c + Vector2(-r * 0.75, -r * 0.9), Vector2(r * 1.5, r * 1.8)), col, false, w)

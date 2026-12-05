@@ -420,8 +420,16 @@ func _craft_look(u: Unit) -> Array:
 func _facing(u: Unit) -> float:
 	if _lift_face.has(u.id):
 		return _lift_face[u.id]
+	if u.task == Unit.Task.DIG and u.state == Unit.State.WORK and absf(u.target.x - u.pos.x) > 0.1:
+		return signf(u.target.x - u.pos.x)
 	var f: float = _spread_face.get(u.id, 0.0)
 	return f if f != 0.0 else float(u.facing)
+
+
+## Замах дольше удара. Один ритм для рук, инструмента и частиц в точке контакта.
+static func strike_phase(u: Unit) -> float:
+	var period := 0.55 if u.task == Unit.Task.DIG else 0.66
+	return fposmod(u.anim / period + u.id * 0.173, 1.0)
 
 
 func _pose(u: Unit) -> String:
@@ -458,6 +466,15 @@ func _pose(u: Unit) -> String:
 					return "water%d" % (int(u.anim * 2.0) % 2)
 				Unit.Task.RESEARCH:
 					return "study%d" % (int(u.anim * 1.5) % 2)
+				Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR:
+					var swing := strike_phase(u)
+					if swing < 0.36:
+						return "work0"
+					if swing < 0.45:
+						return "work1"
+					if swing < 0.65:
+						return "work2"
+					return "work3"
 				Unit.Task.CRAFT:
 					var look := _craft_look(u)
 					if not look.is_empty():
@@ -606,12 +623,19 @@ func _draw_temp_sign(u: Unit, p: Vector2) -> void:
 func _draw_tool(u: Unit, hand: Vector2, f: float) -> void:
 	var a := -0.6 + sin(u.anim * 7.0) * 0.9
 	var dir := Vector2(f * cos(a - 1.2), sin(a - 1.2))
+	if u.task in [Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.SUPPORT]:
+		var phase := strike_phase(u)
+		var at := smoothstep(0.31, 0.46, phase) * (1.0 - smoothstep(0.57, 0.98, phase))
+		var angle := lerpf(-2.10, 0.44 if u.task == Unit.Task.DIG else 0.71, at)
+		dir = Vector2(f * cos(angle), sin(angle))
 	var tip := hand + dir * 12.0
 	var across := Vector2(-dir.y, dir.x)
 	match u.task:
 		Unit.Task.DIG:
 			_overlay.draw_line(hand, tip, HANDLE, 3.0)
-			_overlay.draw_line(tip - across * 6, tip + across * 6 + dir * 2, TOOL, 3.0)
+			_overlay.draw_colored_polygon(PackedVector2Array([tip - across * 8 + dir * 3,
+				tip - across * 4 - dir * 2, tip + across * 5 - dir * 2, tip + across * 9 + dir * 4,
+				tip + across * 4 + dir * 2, tip - across * 4 + dir * 2]), TOOL.lightened(0.28))
 		Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.SUPPORT:
 			_overlay.draw_line(hand, tip, HANDLE, 3.0)
 			_overlay.draw_rect(Rect2(tip - Vector2(4, 4), Vector2(8, 8)), TOOL)

@@ -8,6 +8,7 @@ extends RefCounted
 signal event_logged(text: String, kind: String)
 ## Землетрясение (для тряски камеры).
 signal quaked(magnitude: int)
+signal block_dug(cell: Vector2i, material: int, from: Vector2)
 
 const START_UNITS := 5
 ## Ресурсов на старте нет — их сначала нужно собрать.
@@ -4717,6 +4718,11 @@ func _complete_dig(c: Vector2i, p: Project, u: Unit, finder := "") -> void:
 	var m := world.get_mat(c.x, c.y)
 	dig_progress.erase(c)
 	world.set_dug(c.x, c.y)
+	if not offline and Mat.is_solid(m):
+		var from := (u.pos - Vector2(c)).normalized() if u != null else Vector2.UP
+		if u == null and p != null and p.kind == Project.Kind.DRILL:
+			from = -Vector2(p.drill_dir)
+		block_dug.emit(c, m, from)
 	cells_dug += 1
 	deepest_y = maxi(deepest_y, c.y)
 	var key := Mat.resource(m)

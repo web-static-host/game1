@@ -53,5 +53,5 @@ func _draw() -> void:
 		draw_string(font, Vector2((size.x - w) * 0.5, size.y - 9), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	if not badge.is_empty():
 		var bc := Vector2(size.x - 17, 17)
-		draw_circle(bc, 14, Color(0.95, 0.55, 0.15))
+		draw_circle(bc, 14, Color(0.35, 0.88, 0.78) if badge == "research_ready" else Color(0.95, 0.55, 0.15))
 		ResIcon.draw_glyph(self, badge, bc, 10, Color(0.08, 0.07, 0.06))

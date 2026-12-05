@@ -500,6 +500,7 @@ func _switch_world(planet: String) -> void:
 	_landing_on = false
 	world_view.structures.landing = []
 	hud.close_overlays()
+	hud.clear_notifications()
 	remove_child(world_view)
 	world_view.queue_free()
 	world = e["world"]
@@ -832,6 +833,7 @@ func _apply_planet_sky() -> void:
 	var geo: Dictionary = Planet.data(_planet).get("geo", {})
 	ChunkView.palette = geo.get("palette", Color.WHITE)
 	ChunkView.leaf = geo.get("leaf", Color.TRANSPARENT)
+	ChunkView.ice_crust = float(world.gen.geo.get("ice", 0))
 
 
 func _set_sky_art(folder: String, prefix := "") -> void:
@@ -1095,10 +1097,13 @@ func _work_window(u: Unit, start := 0) -> void:
 		[Unit.Prof.ANY, "people", "Стройка, если есть место, иначе переноска."]]
 	var ropts := []
 	for r: Array in roles:
+		var fitness := ""
+		if r[0] != Unit.Prof.ANY:
+			fitness = "%d%% от обычной скорости" % roundi(colony.role_score(u, r[0]) * 100.0)
 		ropts.append({"text": Unit.PROF_NAMES[r[0]], "desc": r[2], "glyph": r[1], "no_cost": true,
-			"current": u.workplace == 0 and u.profession == r[0]})
+			"current": u.workplace == 0 and u.profession == r[0], "sub": fitness})
 	tabs.append({"name": "Роль", "options": ropts,
-		"hint": "Общая работа без своего места: гаврик сам берёт ближайшее дело своей роли.",
+		"hint": _current_job_text(u) + " · Свободный гаврик сам берёт ближайшее дело.",
 		"on_pick": func(i: int) -> void:
 			colony.set_profession(u, roles[i][0], _finish_first)
 			_show_unit(u)})
@@ -1306,7 +1311,8 @@ func _show_objects() -> void:
 	var on_filter := func(key: String, on: bool) -> void:
 		_obj_flags[key] = on
 		_show_objects()
-	var tabs := [{"name": "Все", "type": "", "items": [], "filters": filters, "on_filter": on_filter, "empty": "Ничего не подходит под фильтр."}]
+	var empty := "Пока нет построек." if colony.projects.is_empty() else "Ничего не подходит под фильтр."
+	var tabs := [{"name": "Все", "type": "", "items": [], "filters": filters, "on_filter": on_filter, "empty": empty}]
 	for key in keys:
 		tabs.append({"name": _obj_type_name(key), "type": key, "items": [], "filters": filters, "on_filter": on_filter,
 			"empty": "Ничего не подходит под фильтр."})
@@ -2959,11 +2965,10 @@ func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 				rows.append({"type": "resources", "label": "Даёт", "items": out})
 				chips.append(["people", "мастеров %d/%d" % [colony.workers_on(p), RoomType.farm_slots(p)]])
 			RoomType.LAB:
-				chips.append(["people", "учёных %d/%d" % [colony.workers_on(p), RoomType.farm_slots(p)]])
 				var minds := 0.0
 				for w in colony.assigned_to(p):
 					minds += w.stat("intellect") * w.speed("science")
-				chips.append(["", "скорость науки %d%% (интеллект учёных)" % roundi(minds * 100.0)])
+				chips.append(["flask", "Скорость науки %d%%" % roundi(minds * 100.0)])
 				if colony.assigned_to(p).is_empty():
 					rows.append({"type": "warning", "text": "Нет учёных — назначьте гаврика на свободное место: исследуют только назначенные, быстрее — умные."})
 				var cur := colony.research.current
@@ -3053,7 +3058,8 @@ func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 		for k in p.found:
 			found.append([k, p.found[k], -1, true])
 		rows.append({"type": "resources", "label": "Найдено", "items": found})
-	rows.append({"type": "text", "text": "Условия: " + _env_text(p.rect.get_center())})
+	rows.append({"type": "text", "text": "Условия: " + _env_text(p.rect.get_center(),
+		p.kind != Project.Kind.ROOM or p.phase != Project.Phase.DONE)})
 	if not p.blocked.is_empty():
 		rows.append({"type": "warning", "text": p.blocked})
 		accent = Color(1.0, 0.5, 0.4)
@@ -3347,7 +3353,7 @@ func _tech_item(id: String) -> Dictionary:
 		"pick": func() -> void:
 			r.start(id)
 			colony.wake_idle()
-			hud.set_science_available(r.can_choose_next())
+			_update_science_badge()
 			_show_science()}
 
 
@@ -3923,28 +3929,28 @@ func _cell_spec(c: Vector2i) -> Dictionary:
 	return {"title": title, "subtitle": sub, "rows": rows}
 
 
-func _env_text(c: Vector2i) -> String:
+func _env_text(c: Vector2i, temperature := true) -> String:
 	var surf := world.gen.surface_y(c.x)
-	var t := "%d °C · %d кПа · кислород %d%%" % [
-		roundi(colony.elements.temperature(c)),
-		roundi(Env.pressure(c.y, surf)),
+	var t := "%d кПа · кислород %d%%" % [roundi(Env.pressure(c.y, surf)),
 		roundi(world.gen.oxygen_ratio(c.y, surf) * 100.0)]
+	if temperature:
+		t = "%d °C · " % roundi(colony.elements.temperature(c)) + t
 	var g := colony.elements.gas_at(c)
 	if g >= Elements.GAS_MIN:
 		t += " · метан %d%%%s" % [roundi(g * 100.0), " — взрывоопасно!" if g >= Elements.GAS_EXPLOSIVE else ""]
 	return t
 
 
+func _update_science_badge() -> void:
+	hud.set_science_available(colony.research.can_choose_next() and not colony.rooms_of(RoomType.LAB).is_empty())
+
+
 func _update_status() -> void:
-	var c := world_view.camera_cell()
-	var depth := c.y - world.gen.surface_y(c.x)
-	var where := ("Высота %s м" % Fmt.int_spaced(-c.y)) if depth < 0 else ("Глубина %s м" % Fmt.int_spaced(depth))
 	# Телефон не успевает за выбранной скоростью — показываем, с какой идёт на деле.
 	var want: float = SPEEDS[_speed_idx]
-	if want > 1.0 and _real_speed < want * 0.85:
-		where += " · ×%d → ×%.0f" % [roundi(want), maxf(1.0, _real_speed)]
-	hud.set_status(where)
-	hud.set_science_available(colony.research.can_choose_next())
+	var slow := want > 1.0 and _real_speed < want * 0.85
+	hud.set_status("Скорость ×%d → ×%.0f" % [roundi(want), maxf(1.0, _real_speed)] if slow else "")
+	_update_science_badge()
 	var hungry := colony.starving_count()
 	hud.set_resources(colony.inventory, colony.units.size(), hungry, colony.power_made, colony.power_used,
 		colony.research.has("electricity"))

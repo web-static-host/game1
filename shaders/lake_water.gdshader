@@ -21,8 +21,9 @@ void fragment() {
 	if (frozen) {
 		vec3 cracks = texture(ice, uv * 2.0).rgb;
 		vec3 underneath = mix(vec3(0.29, 0.65, 0.84), vec3(0.12, 0.34, 0.60), smoothstep(0.0, 0.50, depth));
-		vec3 crust = mix(vec3(0.63, 0.82, 0.91), cracks, 0.58);
-		float crust_line = 1.0 - smoothstep(0.018, 0.054, depth);
+		vec3 crust = mix(vec3(0.77, 0.91, 0.98), cracks, 0.43);
+		float crust_line = 1.0 - smoothstep(0.028, 0.071, depth);
+		crust = mix(crust, vec3(0.88, 0.96, 1.0), 1.0 - smoothstep(0.004, 0.014, depth));
 		COLOR = vec4(mix(underneath, crust, crust_line), 0.98);
 	} else {
 		// Рябь движется внутри водоёма. Координаты по берегам соседних чанков совпадают.

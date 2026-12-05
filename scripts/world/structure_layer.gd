@@ -66,6 +66,9 @@ const STATIC_REFRESH := 0.25
 var _static_t := 0.0
 var _drawn_vis := Rect2i()
 var _drawn_sig := []
+const CHIP_TIME := 0.62
+const VISIBLE_BREAKS := 16
+var _breaks: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -76,6 +79,7 @@ func _ready() -> void:
 	_live.view = view
 	_live.colony = colony
 	add_child(_live)
+	colony.block_dug.connect(_live._on_block_dug)
 	_signs = Node2D.new()
 	_signs.z_index = 11
 	_signs.draw.connect(_draw_signs)
@@ -315,7 +319,16 @@ func _draw_live(shown: Array[Project]) -> void:
 			var r := _rect_px(p.rect)
 			_c.draw_rect(r.grow(3), Color(0, 0, 0, 0.55), false, 6.0)
 			_c.draw_rect(r.grow(3), Color(1, 1, 1, 0.95), false, 3.0)
+	for p in colony.projects:
+		if p.kind == Project.Kind.BRIDGE and p.phase == Project.Phase.BUILD and p.paid and p.rect.intersects(_vis):
+			var done := colony.bridge_meters_done(p)
+			if done < p.rect.size.x:
+				var r := _rect_px(p.rect)
+				var step := clampf(p.build_done / p.build_work() * p.rect.size.x - done, 0.0, 1.0)
+				var x := r.end.x - (done + 1) * TILE if colony.bridge_from_right(p) else r.position.x + done * TILE
+				_draw_deck(p, Rect2(x, r.position.y, TILE, r.size.y), 1.0, step)
 	_draw_dig_progress()
+	_draw_block_breaks()
 	# Падающая порода.
 	for f in colony.physics.fx:
 		var t := clampf(f[3] / Physics.FX_TIME, 0.0, 1.0)
@@ -391,12 +404,24 @@ func _draw_done(p: Project) -> void:
 			var t := clampf(p.equip_done / w, 0.0, 1.0) if p.equip_paid else 0.0
 			if p.equip_ladder:
 				_draw_furniture(p, r, p.purpose, 1.0)
-				_ladder(r.position.x + TILE * 0.5, r.position.y + 5, r.end.y - 6, 0.25 + 0.6 * t, RoomType.furnish_material(p))
+				var bottom := r.end.y - 6.0
+				var top := lerpf(bottom, r.position.y + 5.0, smoothstep(0.10, 0.98, t))
+				if bottom - top > 8.0:
+					_ladder(r.position.x + TILE * 0.5, top, bottom, 1.0, RoomType.furnish_material(p))
 			else:
-				_draw_furniture(p, r, RoomType.base_type(p.equip_target), 0.25 + 0.6 * t)
-			var bar := Rect2(r.position.x + 8, r.position.y + 10, r.size.x - 16, 6)
-			_c.draw_rect(bar, BAR_BG)
-			_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)
+				var installed := smoothstep(0.28, 0.89, t)
+				if installed > 0.0:
+					_draw_furniture(p, r, RoomType.base_type(p.equip_target), installed)
+				if p.equip_paid and t < 0.76:
+					var box := Rect2(r.get_center().x - 11.0, r.end.y - 21.0, 22.0, 14.0)
+					var opacity := 1.0 - smoothstep(0.35, 0.76, t)
+					_c.draw_rect(box, Color(CRATE, opacity))
+					_c.draw_rect(box, Color(BEAM_DARK, opacity), false, 1.5)
+					_c.draw_line(box.position, box.end, Color(BEAM_DARK, opacity), 2.0)
+			if p.id == selected_project:
+				var bar := Rect2(r.position.x + 8, r.position.y + 10, r.size.x - 16, 4)
+				_c.draw_rect(bar, BAR_BG)
+				_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)
 			_dashed_rect(r, PAUSED if p.paused else BUILD_EDGE, 2.5)
 		else:
 			_draw_furniture(p, r, p.purpose, 1.0)
@@ -3082,54 +3107,191 @@ func _draw_site(p: Project, font: Font) -> void:
 	if p.phase != Project.Phase.DIG:
 		var t := clampf(p.build_done / p.build_work(), 0.0, 1.0) if p.paid else 0.0
 		if p.kind == Project.Kind.BRIDGE:
-			# Мост строят по метру от берега: готовые метры — целиком, остальное — призраком.
-			_draw_deck(p, r, 0.3)
+			var right := colony.bridge_from_right(p)
 			var m := colony.bridge_meters_done(p)
 			if m > 0:
 				var bw := m * TILE
-				var br := Rect2(r.end.x - bw if colony.bridge_from_right(p) else r.position.x, r.position.y, bw, r.size.y)
+				var br := Rect2(r.end.x - bw if right else r.position.x, r.position.y, bw, r.size.y)
 				_draw_deck(p, br, 1.0)
 		elif p.is_water_structure():
-			_draw_deck(p, r, 0.3 + 0.7 * t)
+			_draw_deck(p, r, 1.0, t)
 		elif p.kind == Project.Kind.ROOM:
-			var wall: Color = WALLS.get(p.material, WALLS["wood"])[0]
-			_c.draw_rect(Rect2(r.position.x, r.end.y - r.size.y * t, r.size.x, r.size.y * t), Color(wall, 0.55))
+			_draw_room_construction(p, r, t)
 		elif p.kind == Project.Kind.DRILL:
 			_draw_drill(p, r, 0.3 + 0.7 * t)
 		elif p.kind == Project.Kind.PROBE:
 			_draw_probe(p, r, 0.3 + 0.7 * t)
 		else:
 			_draw_supports(p, r, 0.3 + 0.7 * t)
-		var bar := Rect2(r.position.x + 4, r.position.y + 4, r.size.x - 8, 6)
-		_c.draw_rect(bar, BAR_BG)
-		_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)
-	_dashed_rect(r, edge, 2.5 if p.id != selected_project else 4.0)
+		if p.id == selected_project:
+			var bar := Rect2(r.position.x + 4, r.position.y + 4, r.size.x - 8, 4)
+			_c.draw_rect(bar, BAR_BG)
+			_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)
+	_dashed_rect(r, Color(edge, edge.a if p.id == selected_project or p.paused or not p.blocked.is_empty() else 0.52),
+		4.0 if p.id == selected_project else 1.7)
 	if p.paused:
 		var c := r.get_center()
 		_c.draw_rect(Rect2(c + Vector2(-10, -12), Vector2(7, 24)), PAUSED)
 		_c.draw_rect(Rect2(c + Vector2(3, -12), Vector2(7, 24)), PAUSED)
 
 
+## Пол, стойки, облицовка и потолок появляются на своих местах в порядке монтажа.
+func _draw_room_construction(p: Project, r: Rect2, t: float) -> void:
+	if t <= 0.0:
+		return
+	var mat: Array = WALLS.get(p.material, WALLS["wood"])
+	var tex := room_texture(p.material, p.rect.size.x)
+	var floor_h := minf(10.0, r.size.y * 0.20)
+	var floor_width := r.size.x * smoothstep(0.0, 0.23, t)
+	_build_room_patch(tex, r, Rect2(r.position.x, r.end.y - floor_h, floor_width, floor_h), mat[1])
+	var posts := maxi(2, ceili(r.size.x / (TILE * 2.5)) + 1)
+	var wall_top := r.position.y + 7.0
+	var wall_bottom := r.end.y - floor_h
+	var h := wall_bottom - wall_top
+	var framing := smoothstep(0.13, 0.48, t)
+	# Низ растёт первым. Каждая полоса набирается отдельными панелями или рядами кладки.
+	var rows := maxi(1, ceili(h / 13.0))
+	var row_h := h / rows
+	var cladding := smoothstep(0.37, 0.92, t) * rows
+	for row in mini(rows, ceili(cladding)):
+		var stagger := -TILE * 0.5 if row % 2 else 0.0
+		var total := clampf(cladding - row, 0.0, 1.0) * r.size.x
+		var y := wall_bottom - (row + 1) * row_h
+		var x := r.position.x
+		while x < r.position.x + total - 0.25:
+			var step := TILE + stagger if x == r.position.x else TILE
+			var right := minf(r.position.x + total, x + step)
+			_build_room_patch(tex, r, Rect2(x, y, right - x, row_h - 0.45), mat[row % 2 * 2])
+			x = right
+	if framing > 0.0:
+		for i in posts:
+			var x := lerpf(r.position.x + 3.0, r.end.x - 3.0, float(i) / (posts - 1))
+			var height := h * clampf(framing * 1.25 - float(i) / posts * 0.25, 0.0, 1.0)
+			_c.draw_rect(Rect2(x - 2.0, wall_bottom - height, 4.0, height), mat[1])
+			_c.draw_line(Vector2(x - 1.0, wall_bottom - height), Vector2(x - 1.0, wall_bottom), mat[2], 1.0)
+		if framing > 0.65 and t < 0.90:
+			var brace := Vector2(minf(r.size.x * 0.5, 65.0), -h * 0.68)
+			_c.draw_line(Vector2(r.position.x + 4, wall_bottom), Vector2(r.position.x + 4, wall_bottom) + brace, mat[1], 3.0)
+	var roof_width := r.size.x * smoothstep(0.86, 1.0, t)
+	_build_room_patch(tex, r, Rect2(r.position.x, r.position.y, roof_width, 7.0), mat[1])
+
+
+func _build_room_patch(tex: Texture2D, room: Rect2, patch: Rect2, color: Color) -> void:
+	if patch.size.x <= 0.0 or patch.size.y <= 0.0:
+		return
+	if tex == null:
+		_c.draw_rect(patch, color)
+		return
+	var texel := tex.get_size() / room.size
+	_c.draw_texture_rect_region(tex, patch, Rect2((patch.position - room.position) * texel, patch.size * texel))
+
+
 func _draw_dig_progress() -> void:
+	var seen := {}
 	for u in colony.units:
-		if u.task != Unit.Task.DIG or u.state != Unit.State.WORK:
+		if u.state != Unit.State.WORK:
 			continue
 		var c := u.target
-		if not _vis.has_point(c):
+		var phase := UnitLayer.strike_phase(u)
+		if u.task in [Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR]:
+			if _vis.has_point(u.cell()) and phase >= 0.45 and phase < 0.66:
+				var hand := view.cell_to_local(Vector2i.ZERO) + (u.pos + Vector2(0.5, 0.65)) * TILE
+				_impact_chips(hand + Vector2(u.facing * 22, -9), Vector2(-u.facing, -0.5),
+					Color(0.86, 0.67, 0.40), (phase - 0.45) / 0.21, u.id)
 			continue
+		if u.task != Unit.Task.DIG or not _vis.has_point(c) or seen.has(c):
+			continue
+		seen[c] = true
 		var need := colony.dig_time(c)
 		if need <= 0.0:
 			continue
 		var t := clampf(colony.dig_progress.get(c, 0.0) / need, 0.0, 1.0)
 		var r := Rect2(view.cell_to_local(c), Vector2(TILE, TILE))
-		# Трещины по мере копки.
-		var crack := Color(0, 0, 0, 0.25 + 0.4 * t)
-		_c.draw_line(r.get_center(), r.get_center() + Vector2(-9, -8) * t * 1.4, crack, 2.0)
-		_c.draw_line(r.get_center(), r.get_center() + Vector2(10, 4) * t * 1.4, crack, 2.0)
-		_c.draw_line(r.get_center(), r.get_center() + Vector2(-2, 11) * t * 1.4, crack, 2.0)
+		var toward := (u.pos - Vector2(c)).normalized()
+		if toward.is_zero_approx():
+			toward = Vector2(-u.facing, 0)
+		var contact := r.get_center() + toward * TILE * 0.30
+		var salt := c.x * 17 + c.y * 59
+		for i in 5:
+			var split := clampf(t * 1.48 - i * 0.10, 0.0, 1.0)
+			if split <= 0.0:
+				continue
+			var angle := (i - 2) * 0.62 + (WorldGen.hash01(salt, i, 51) - 0.5) * 0.7
+			var direction := (-toward).rotated(angle)
+			var turn := (contact + direction * 11.0).clamp(r.position + Vector2.ONE, r.end - Vector2.ONE)
+			var end := (turn + direction.rotated(0.45 if i % 2 == 0 else -0.52) * 19.0).clamp(r.position + Vector2.ONE, r.end - Vector2.ONE)
+			var pts := PackedVector2Array([contact, contact.lerp(turn, minf(split * 2.0, 1.0))])
+			if split > 0.5:
+				pts.append(turn.lerp(end, (split - 0.5) * 2.0))
+			_c.draw_polyline(pts, Color(0.13, 0.08, 0.05, 0.82), 1.7)
+			for j in pts.size():
+				pts[j].y += 1.3
+			_c.draw_polyline(pts, Color(0.91, 0.72, 0.51, 0.39), 0.85)
+		if phase >= 0.45 and phase < 0.66:
+			var hit_color := ChunkView.rock_color(colony.world.get_mat(c.x, c.y), 0.5).lightened(0.32)
+			_impact_chips(contact, toward, hit_color, (phase - 0.45) / 0.21, salt)
 		var bar := Rect2(r.position.x + 3, r.end.y - 7, r.size.x - 6, 5)
 		_c.draw_rect(bar, BAR_BG)
 		_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)
+
+
+func _impact_chips(at: Vector2, toward: Vector2, color: Color, phase: float, salt: int) -> void:
+	for i in 4:
+		var drift := toward.rotated((WorldGen.hash01(salt, i, 34) - 0.5) * 2.15)
+		var pos := at + drift * phase * (9.0 + i * 4.0) + Vector2(0.0, 8.0 * phase * phase)
+		_c.draw_rect(Rect2(pos, Vector2(1.7, 1.4)), Color(color, (1.0 - phase) * 0.9))
+
+
+func _on_block_dug(cell: Vector2i, material: int, from: Vector2) -> void:
+	if not _vis.has_point(cell):
+		return
+	var origin := from if not from.is_zero_approx() else Vector2.UP
+	if _breaks.size() >= VISIBLE_BREAKS:
+		_breaks.pop_front()
+	var floor_y := 5.0 * TILE
+	for dist in range(1, 5):
+		var key := WorldData.chunk_of(cell.x, cell.y + dist)
+		if not colony.world.has_chunk(key.x, key.y):
+			break
+		if Mat.is_solid(colony.world.get_mat(cell.x, cell.y + dist)):
+			floor_y = dist * TILE - TILE * 0.5
+			break
+	_breaks.append({"cell": cell, "color": ChunkView.rock_color(material, 0.5),
+		"at": Time.get_ticks_msec(), "from": origin, "floor": floor_y})
+
+
+func _draw_block_breaks() -> void:
+	var now := Time.get_ticks_msec()
+	while not _breaks.is_empty() and now - int(_breaks[0]["at"]) >= CHIP_TIME * 1000.0:
+		_breaks.pop_front()
+	for burst in _breaks:
+		var c: Vector2i = burst["cell"]
+		if not _vis.has_point(c):
+			continue
+		var age := float(now - int(burst["at"])) / 1000.0
+		var progress := age / CHIP_TIME
+		var center := view.cell_to_local(c) + Vector2.ONE * (TILE * 0.5)
+		var stone: Color = burst["color"]
+		var from: Vector2 = burst["from"]
+		for i in 7:
+			var angle := WorldGen.hash01(c.x, c.y, 350 + i) * TAU
+			var radial := Vector2.from_angle(angle)
+			var motion := radial * (25.0 + i * 7.0) + from * 35.0 + Vector2(0, -22)
+			var shift := radial * (3.0 + i) + motion * age + Vector2(0, age * age * 103.0)
+			shift.y = minf(shift.y, burst["floor"] - 2)
+			var pos := center + shift
+			var radius := 2.0 + WorldGen.hash01(c.x, c.y, 400 + i) * 3.2
+			var edge := Vector2.from_angle(angle + age * (i - 3) * 3.1) * radius
+			var cross := edge.orthogonal()
+			var alpha := 1.0 - smoothstep(0.35, 1.0, progress)
+			_c.draw_colored_polygon(PackedVector2Array([pos + edge, pos + cross * 0.62,
+				pos - edge * 0.84, pos - cross]), Color(stone.darkened(0.16), alpha))
+			_c.draw_colored_polygon(PackedVector2Array([pos + edge, pos + cross * 0.62, pos - cross]),
+				Color(stone.lightened(0.2), alpha))
+		for i in 3:
+			var dust := center + (from.rotated((i - 1) * 0.8) * 28.0 - Vector2(0, 13)) * age
+			_c.draw_circle(dust, 3.0 + progress * (7.0 + i * 2.8),
+				Color(stone.lightened(0.23), 0.19 * (1.0 - progress)))
 
 
 func _dashed_rect(r: Rect2, col: Color, width: float) -> void:
@@ -3373,7 +3535,9 @@ func _draw_stockpile(font: Font) -> void:
 
 
 ## Модульные настилы сохраняют один шаг досок на коротких и длинных постройках.
-func _draw_deck(p: Project, r: Rect2, alpha: float) -> void:
+func _draw_deck(p: Project, r: Rect2, alpha: float, stage := 1.0) -> void:
+	if stage <= 0.0:
+		return
 	var pier := p.kind == Project.Kind.PIER
 	var deck := structure_texture("pier_deck" if pier else "bridge_deck")
 	var piling := structure_texture("pier_piling" if pier else "bridge_piling")
@@ -3386,29 +3550,52 @@ func _draw_deck(p: Project, r: Rect2, alpha: float) -> void:
 	x += maxf(0.0, ceilf((r.position.x - x) / span)) * span
 	while piling != null and x < r.end.x:
 		var cell := view.local_to_cell(Vector2(x, r.end.y))
-		var floor_y := view.cell_to_local(Vector2i(cell.x, colony.world.gen.surface_y(cell.x))).y
+		var gen := colony.world.gen
+		var ground := gen.lakebed_y(cell.x, gen.surface_y(cell.x), gen.water_level(cell.x))
+		var previous := gen.lakebed_y(cell.x - 1, gen.surface_y(cell.x - 1), gen.water_level(cell.x - 1))
+		var within := fposmod(x, TILE)
+		ground = lerpf(previous, ground, 0.5 + within / TILE) if within < TILE * 0.5 else ground
+		var floor_y := view.cell_to_local(Vector2i.ZERO).y + ground * TILE + 2.0
+		var reach := maxf(0.0, floor_y - deck_top) * smoothstep(0.0, 0.43, stage)
 		var full_height := TILE * (1.55 if pier else 1.40)
-		var height := clampf(floor_y - deck_top, 0.0, full_height)
+		var height := minf(reach, full_height)
 		if height > 2.0:
 			var width := TILE * (0.53 if pier else 0.33)
 			var src := Rect2(Vector2.ZERO, Vector2(piling.get_width(), piling.get_height() * height / full_height))
 			_c.draw_texture_rect_region(piling, Rect2(x - width * 0.5, deck_top, width, height), src,
 				Color(0.68, 0.83, 0.82, alpha))
-			var lower := minf(floor_y - deck_top - height, TILE * 2.0)
+			var lower := reach - height
 			if lower > 0.5:
 				var shaft := Rect2(0, piling.get_height() * 0.83, piling.get_width(), piling.get_height() * 0.09)
 				_c.draw_texture_rect_region(piling, Rect2(x - width * 0.5, deck_top + height - 2.0, width, lower + 2.0),
-					shaft, Color(0.49, 0.65, 0.68, alpha * 0.7))
+					shaft, Color(0.44, 0.57, 0.61, alpha * 0.86))
 		x += span
-	if not pier:
+	var right_side := colony.bridge_from_right(p) if not pier else not _pier_on_left(p)
+	var built := _deck_section(r, smoothstep(0.37, 0.80, stage), right_side)
+	if built.size.x <= 0.0:
+		return
+	var rail_width := smoothstep(0.67, 1.0, stage)
+	if not pier and rail_width > 0.0:
 		var rail := structure_texture("bridge_rail")
-		_deck_tiles(rail, r, start, deck_top, TILE * 0.65, TILE * 2.0, modulate)
+		_deck_tiles(rail, _deck_section(r, rail_width, right_side), start, deck_top,
+			TILE * 0.65, TILE * 2.0, modulate)
 	if deck == null:
-		_c.draw_rect(Rect2(r.position.x, deck_top, r.size.x, 8.0), Color(0.60, 0.43, 0.25, alpha))
+		_c.draw_rect(Rect2(built.position.x, deck_top, built.size.x, 8.0), Color(0.60, 0.43, 0.25, alpha))
 	else:
-		_deck_tiles(deck, r, start, deck_top + 9.0, 12.0 if pier else 10.0, TILE * 2.0, modulate)
-	if pier:
-		_draw_pier_shelter(p, r, deck_top, modulate)
+		_deck_tiles(deck, built, start, deck_top + 9.0, 12.0 if pier else 10.0, TILE * 2.0, modulate)
+	if ChunkView.snow:
+		var snow_y := deck_top - 0.5
+		_c.draw_line(Vector2(built.position.x, snow_y + 1.5), Vector2(built.end.x, snow_y + 1.5),
+			Color(0.60, 0.74, 0.85, alpha), 3.2)
+		_c.draw_line(Vector2(built.position.x, snow_y), Vector2(built.end.x, snow_y),
+			Color(0.93, 0.97, 1.0, alpha), 2.2)
+	if pier and stage > 0.82:
+		_draw_pier_shelter(p, r, deck_top, Color(modulate, alpha * smoothstep(0.82, 1.0, stage)))
+
+
+static func _deck_section(r: Rect2, fraction: float, right_side: bool) -> Rect2:
+	var width := r.size.x * fraction
+	return Rect2(r.end.x - width if right_side else r.position.x, r.position.y, width, r.size.y)
 
 
 func _deck_tiles(tex: Texture2D, r: Rect2, origin: float, bottom: float, height: float, span: float, color: Color) -> void:
@@ -3429,8 +3616,7 @@ func _draw_pier_shelter(p: Project, r: Rect2, deck_top: float, color: Color) -> 
 	var shelter := structure_texture("pier_shelter")
 	if shelter == null:
 		return
-	var c := p.rect.position
-	var left := Mat.is_solid(colony.world.get_mat(c.x, c.y + 1)) or Mat.is_solid(colony.world.get_mat(c.x - 1, c.y))
+	var left := _pier_on_left(p)
 	var width := minf(TILE * 2.0, r.size.x * 0.65)
 	var height := width * shelter.get_height() / shelter.get_width()
 	var x := r.position.x if left else r.end.x - width
@@ -3441,6 +3627,11 @@ func _draw_pier_shelter(p: Project, r: Rect2, deck_top: float, color: Color) -> 
 		var nh := nw * net.get_height() / net.get_width()
 		var nx := x + width + TILE * 0.12 if left else x - nw - TILE * 0.12
 		_c.draw_texture_rect(net, Rect2(nx, deck_top - nh, nw, nh), false, color)
+
+
+func _pier_on_left(p: Project) -> bool:
+	var c := p.rect.position
+	return Mat.is_solid(colony.world.get_mat(c.x, c.y + 1)) or Mat.is_solid(colony.world.get_mat(c.x - 1, c.y))
 
 
 ## Из чего выглядит крепь: у тоннеля и шахты — их материал, у комнаты — каркас.

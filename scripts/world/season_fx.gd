@@ -111,7 +111,7 @@ func _draw() -> void:
 			var sp := 30.0 + WorldGen.hash01(i, 3, 991) * 40.0
 			var p := origin + Vector2(fmod(hx * w + sin(t * 0.8 + i) * 12.0 + w * 10.0, w), fmod(hy * hgt + t * sp, hgt))
 			var cell := view.local_to_cell(p)
-			if cell.y >= _surface(cell.x):
+			if cell.y >= mini(_surface(cell.x), world.gen.water_level(cell.x)):
 				continue
 			draw_circle(p, 1.6 + WorldGen.hash01(i, 4, 991) * 2.0, Color(1, 1, 1, 0.85))
 
@@ -169,9 +169,16 @@ func _draw_haze(a: Vector2i, b: Vector2i, t: float) -> void:
 			if y > y0:
 				var p0 := view.cell_to_local(Vector2i(x, y0))
 				var p1 := view.cell_to_local(Vector2i(x + 1, y))
-				draw_polygon(PackedVector2Array([p0, Vector2(p1.x, p0.y), p1, Vector2(p0.x, p1.y)]),
+				var follow_ground := y == surf and not colony.world.is_dug(x, surf)
+				var ly := maxf(y0, sl) if follow_ground else float(y)
+				var ry := maxf(y0, sr) if follow_ground else float(y)
+				var mid := Vector2(p0.x + TILE * 0.5, p1.y)
+				var bottom_r := Vector2(p1.x, p1.y + (ry - y) * TILE)
+				var bottom_l := Vector2(p0.x, p1.y + (ly - y) * TILE)
+				draw_polygon(PackedVector2Array([p0, Vector2(p1.x, p0.y), bottom_r, mid, bottom_l]),
 					PackedColorArray([Color(gas, alpha.call(kl, sl, y0)), Color(gas, alpha.call(kr, sr, y0)),
-						Color(gas, alpha.call(kr, sr, y)), Color(gas, alpha.call(kl, sl, y))]))
+						Color(gas, alpha.call(kr, sr, ry)), Color(gas, alpha.call((kl + kr) * 0.5, surf, y)),
+						Color(gas, alpha.call(kl, sl, ly))]))
 		# Клубы: по одному на пару столбцов, плывут по ветру.
 		if (x & 1) == 0:
 			var ph := WorldGen.hash01(x, 7, 993)
