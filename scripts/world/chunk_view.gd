@@ -42,9 +42,8 @@ const ROCK_MEAN := 0.7
 ## В чанке целое число периодов, поэтому координаты текстуры совпадают на его стыках.
 const ROCK_PERIOD := 256.0
 ## Кромка травы/снега: ширина картинки в пикселях мира и доля высоты, где линия земли.
-const EDGE_PERIOD := 1024.0 / 3.0
-const GRASS_LINE := 0.51
-const SNOW_LINE := 0.45
+const EDGE_PERIOD := 256.0
+const EDGE_ART := ["spring", "summer", "autumn", "winter"]
 const FOG := -1
 const ROCK_FILES := {
 	FOG: "fog", Mat.TOPSOIL: "topsoil", Mat.CLAY: "clay", Mat.SAND: "sand", Mat.GRAVEL: "gravel",
@@ -60,8 +59,8 @@ const ROCK_FILES := {
 static var _rock_tex := {}
 static var _nature_tex := {}
 static var _ground_textures := {}
-static var _grass_tex: Texture2D
-static var _snow_tex: Texture2D
+static var _edge_tex := {}
+static var _lake_material: ShaderMaterial
 
 var world: WorldData
 var chunk: ChunkData
@@ -74,6 +73,7 @@ var _b: MeshBatch
 var _parts: Array[Node2D] = []
 var _part_b: Array[MeshBatch] = []
 var _part_meshes: Array = [[], [], [], []]
+var _lake_parts: Array[MeshInstance2D] = [null, null, null, null]
 
 
 func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
@@ -93,8 +93,6 @@ func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
 			_rock_tex[m] = tex
 			if tex != null:
 				_ground_textures[tex] = 0 if m == FOG else 1
-		_grass_tex = _load("res://assets/ground/grass_edge.png")
-		_snow_tex = _load("res://assets/ground/snow_edge.png")
 
 
 static func _load(path: String) -> Texture2D:
@@ -239,6 +237,17 @@ func _draw_part(i: int) -> void:
 	_draw_cells((i & 1) * PART, (i >> 1) * PART)
 	# Сетки держим, пока четверть не перерисуют: без ссылки они освободятся до отрисовки.
 	_part_meshes[i] = _b.build()
+	var lake := _lake_parts[i]
+	if not _part_meshes[i].is_empty() and _part_meshes[i][0][3] < 0:
+		if lake == null:
+			lake = MeshInstance2D.new()
+			lake.z_index = -1
+			lake.material = _lake_shader()
+			_lake_parts[i] = lake
+			add_child(lake)
+		lake.mesh = _part_meshes[i].pop_front()[0]
+	elif lake != null:
+		lake.mesh = null
 	_b.render(_parts[i], _part_meshes[i])
 
 
@@ -275,6 +284,7 @@ func _draw_cells(lx0: int, ly0: int) -> void:
 			var r := Rect2(lx * TILE, ly * TILE, TILE, TILE)
 			var depth := y - surf
 			if y < band_to and f & ChunkData.F_DUG == 0 and Mat.is_solid(m):
+				var submerged := gen.water_level(x) < surf
 				# Что под травой — неизвестно: видна только полоса почвы в полблока.
 				_draw_clipped(lx, ly, line, fog_color(depth, v), FOG)
 				var band := _band_poly(lx, ly, line)
@@ -286,9 +296,12 @@ func _draw_cells(lx0: int, ly0: int) -> void:
 					if clip.is_empty():
 						clip = PackedVector2Array([Vector2.ZERO]) # клетка целиком над землёй — каймы нет
 					if clip.size() >= 3:
-						_fill_poly(clip, _terrain_color(lx, ly, m, v), m)
+						var surface_color := _terrain_color(lx, ly, m, v)
+						if submerged:
+							surface_color = surface_color.lerp(Color(0.35, 0.35, 0.25), 0.42)
+						_fill_poly(clip, surface_color, m)
 				if y == surf:
-					if gen.water_level(x) >= surf and gen.planet["plants"]:
+					if not submerged and gen.planet["plants"]:
 						_draw_smooth_grass(lx, ly, line, x)
 				continue
 			if f & ChunkData.F_REVEALED == 0:
@@ -467,9 +480,12 @@ func _draw_grass(r: Rect2, x: int, mask: int) -> void:
 ## Шапка травы (или снега) вдоль ломаной: толстая полоса, светлая кромка сверху,
 ## тёмные фестоны снизу и пучки травинок.
 func _grass_cap(line: Array, x: int) -> void:
-	var tex := _snow_tex if snow else _grass_tex
+	var season := 3 if snow else season_art
+	if not _edge_tex.has(season):
+		_edge_tex[season] = _load("res://assets/ground/verge/%s.png" % EDGE_ART[season])
+	var tex: Texture2D = _edge_tex[season]
 	if tex != null:
-		_edge_strip(line, tex, SNOW_LINE if snow else GRASS_LINE)
+		_edge_strip(line, tex, 0.74 if snow else 0.81)
 		return
 	var top := _grass()
 	var lip := SNOW_DARK if snow else GRASS_LIP
@@ -510,7 +526,7 @@ func _grass_cap(line: Array, x: int) -> void:
 ## Кромка-картинка вдоль ломаной: линия земли на доле высоты at, по x — непрерывно
 ## по всему миру (координата от начала чанка + сам чанк), поэтому стыков нет.
 func _edge_strip(line: Array, tex: Texture2D, at: float) -> void:
-	var h := EDGE_PERIOD * tex.get_height() / tex.get_width()
+	var h := clampf(EDGE_PERIOD * tex.get_height() / tex.get_width(), 15.0, 22.0)
 	var up := Vector2(0, h * at)
 	var down := Vector2(0, h * (1.0 - at))
 	var base := fposmod(chunk.cx * SIZE * TILE, EDGE_PERIOD)
@@ -839,25 +855,32 @@ func _draw_fluid(lx: int, ly: int, r: Rect2, m: int) -> void:
 		_b.draw_rect(Rect2(r.position, Vector2(TILE, 5)), WATER_TOP)
 
 
-const WATER_DEEP := Color(0.22, 0.56, 0.92, 0.94)
 const WATER_TOP := Color(0.55, 0.82, 1.0, 0.98)
 
 
-## Вода озера. Верхний ряд — светлая гладь с бликами.
+## Волны рисуются шейдером по неизменным сеткам, в том числе при остановленной камере.
+static func _lake_shader() -> ShaderMaterial:
+	if _lake_material == null:
+		_lake_material = ShaderMaterial.new()
+		_lake_material.shader = preload("res://shaders/lake_water.gdshader")
+		for name in ["ripples", "deep_ripples", "ice", "foam"]:
+			_lake_material.set_shader_parameter(name, _load("res://assets/ground/water/%s.png" % name))
+	return _lake_material
+
+
 func _draw_water(lx: int, ly: int, x: int, y: int) -> void:
 	var r := Rect2(lx * TILE, ly * TILE, TILE, TILE)
-	var top := y == world.gen.water_level(x)
-	var deep := WATER_DEEP.lerp(Color(0.12, 0.34, 0.72, 0.96), clampf((y - world.gen.water_level(x)) / 20.0, 0.0, 1.0))
-	if snow:
-		deep = Color(0.78, 0.88, 0.97) if top else deep.lerp(Color(0.6, 0.75, 0.9), 0.4)
-	_b.draw_rect(r, deep)
-	if top:
-		_b.draw_rect(Rect2(r.position.x, r.position.y, TILE, 5), WATER_TOP if not snow else Color.WHITE)
-		if snow:
-			# Лёд: блики-трещины.
-			if WorldGen.hash01(x, 3, 91) < 0.4:
-				_b.draw_line(Vector2(r.position.x + 6, r.position.y + 10), Vector2(r.position.x + 22, r.position.y + 18), Color(1, 1, 1, 0.8), 2.0)
-			return
-		if WorldGen.hash01(x, 3, 90) < 0.35:
-			var bx := r.position.x + 6 + WorldGen.hash01(x, 4, 90) * 14
-			_b.draw_line(Vector2(bx, r.position.y + 9), Vector2(bx + 8, r.position.y + 9), Color(1, 1, 1, 0.35), 2.0)
+	var gen := world.gen
+	var level := gen.water_level(x)
+	var depth := clampf((y - level) / 16.0, 0.0, 1.0)
+	var below := clampf((y + 1 - level) / 16.0, 0.0, 1.0)
+	var mid := gen.surface_y(x)
+	var left := clampf(((mid + gen.surface_y(x - 1)) * 0.5 - level) / 5.0, 0.0, 1.0)
+	var right := clampf(((mid + gen.surface_y(x + 1)) * 0.5 - level) / 5.0, 0.0, 1.0)
+	var winter := 1.0 if snow else 0.0
+	var points := _rect_poly(r)
+	var uv := PackedVector2Array()
+	for point in points:
+		uv.append(point / ROCK_PERIOD)
+	_b.draw_polygon(points, PackedColorArray([Color(depth, left, winter), Color(depth, right, winter),
+		Color(below, right, winter), Color(below, left, winter)]), uv)

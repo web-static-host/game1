@@ -1815,6 +1815,11 @@ func test_environment_art() -> void:
 	check(earth_types.size() == 7 and venus_types.size() == 4, "семь земных видов и четыре венерианских")
 	for species in earth_types.keys() + venus_types.keys():
 		check(ResourceLoader.exists("res://assets/nature/young_%s.png" % species, "Texture2D"), "саженец %s" % species)
+	for path in ["water/ripples", "water/deep_ripples", "water/ice", "water/foam",
+		"verge/spring", "verge/summer", "verge/autumn", "verge/winter"]:
+		check(ResourceLoader.exists("res://assets/ground/%s.png" % path, "Texture2D"), "текстура берега %s" % path)
+	for piece in ["bridge_deck", "bridge_piling", "bridge_rail", "pier_deck", "pier_piling", "pier_shelter", "pier_net"]:
+		check(StructureLayer.structure_texture(piece) != null, "деталь водной постройки %s" % piece)
 	var young := ChunkView.tree_height(ground, 0, 0.05)
 	var middle := ChunkView.tree_height(ground, 0, 0.5)
 	check(young < middle and middle < ChunkView.tree_height(ground, 0, 1.0), "дерево плавно набирает высоту")

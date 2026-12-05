@@ -181,20 +181,23 @@ func draw_convex(points: PackedVector2Array, color: Color) -> void:
 		_tri(g, points[0], points[i], points[i + 1], color, color, color)
 
 
-func draw_polygon(points: PackedVector2Array, colors: PackedColorArray) -> void:
+func draw_polygon(points: PackedVector2Array, colors: PackedColorArray, uvs := PackedVector2Array()) -> void:
 	if points.size() < 3:
 		return
 	var g := _group(null)
 	var idx := _triangulate(points)
 	var one := colors.size() < points.size()
+	var mapped := uvs.size() == points.size()
 	for i in range(0, idx.size(), 3):
 		var a := idx[i]
 		var b := idx[i + 1]
 		var c := idx[i + 2]
-		if one:
-			_tri(g, points[a], points[b], points[c], colors[0], colors[0], colors[0])
-		else:
-			_tri(g, points[a], points[b], points[c], colors[a], colors[b], colors[c])
+		var ca := colors[0] if one else colors[a]
+		var cb := colors[0] if one else colors[b]
+		var cc := colors[0] if one else colors[c]
+		_tri(g, points[a], points[b], points[c], ca, cb, cc,
+			uvs[a] if mapped else Vector2.ZERO, uvs[b] if mapped else Vector2.ZERO,
+			uvs[c] if mapped else Vector2.ZERO)
 
 
 ## Выпуклые (до четырёх вершин) — веером, сложные — разбиением движка.

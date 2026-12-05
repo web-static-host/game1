@@ -3372,39 +3372,75 @@ func _draw_stockpile(font: Font) -> void:
 
 
 
-## Мостик: настил над водой, сваи и перила. Пристань: широкий настил и навес на берегу.
+## Модульные настилы сохраняют один шаг досок на коротких и длинных постройках.
 func _draw_deck(p: Project, r: Rect2, alpha: float) -> void:
-	var plank := Color(0.6, 0.43, 0.25, alpha)
-	var dark := Color(0.42, 0.29, 0.16, alpha)
-	var deck_y := r.end.y - (8 if p.kind == Project.Kind.PIER else 6)
-	_c.draw_rect(Rect2(r.position.x, deck_y, r.size.x, r.end.y - deck_y), plank)
-	var x := r.position.x
-	while x < r.end.x:
-		_c.draw_line(Vector2(x, deck_y), Vector2(x, r.end.y), dark, 1.0)
-		x += 8
-	# Сваи уходят в воду.
-	x = r.position.x + 4
-	while x < r.end.x:
-		_c.draw_rect(Rect2(x, r.end.y, 5, TILE * 1.5), dark)
-		x += TILE * (1.5 if p.kind == Project.Kind.PIER else 2.0)
-	if p.kind == Project.Kind.BRIDGE:
-		_c.draw_line(Vector2(r.position.x, deck_y - 16), Vector2(r.end.x, deck_y - 16), plank, 3.0)
-		x = r.position.x + 2
-		while x < r.end.x:
-			_c.draw_line(Vector2(x, deck_y - 16), Vector2(x, deck_y), plank, 2.0)
-			x += TILE
+	var pier := p.kind == Project.Kind.PIER
+	var deck := structure_texture("pier_deck" if pier else "bridge_deck")
+	var piling := structure_texture("pier_piling" if pier else "bridge_piling")
+	var deck_top := r.end.y - 5.0
+	var span := TILE * (1.5 if pier else 2.0)
+	var start := _rect_px(p.rect).position.x
+	var modulate := Color(1.0, 1.0, 1.0, alpha)
+	# Сваи видны до дна. У берега грунт закрывает их нижнюю часть.
+	var x := start + span * 0.5
+	x += maxf(0.0, ceilf((r.position.x - x) / span)) * span
+	while piling != null and x < r.end.x:
+		var cell := view.local_to_cell(Vector2(x, r.end.y))
+		var floor_y := view.cell_to_local(Vector2i(cell.x, colony.world.gen.surface_y(cell.x))).y
+		var full_height := TILE * (1.55 if pier else 1.40)
+		var height := clampf(floor_y - deck_top, 0.0, full_height)
+		if height > 2.0:
+			var width := TILE * (0.53 if pier else 0.33)
+			var src := Rect2(Vector2.ZERO, Vector2(piling.get_width(), piling.get_height() * height / full_height))
+			_c.draw_texture_rect_region(piling, Rect2(x - width * 0.5, deck_top, width, height), src,
+				Color(0.68, 0.83, 0.82, alpha))
+			var lower := minf(floor_y - deck_top - height, TILE * 2.0)
+			if lower > 0.5:
+				var shaft := Rect2(0, piling.get_height() * 0.83, piling.get_width(), piling.get_height() * 0.09)
+				_c.draw_texture_rect_region(piling, Rect2(x - width * 0.5, deck_top + height - 2.0, width, lower + 2.0),
+					shaft, Color(0.49, 0.65, 0.68, alpha * 0.7))
+		x += span
+	if not pier:
+		var rail := structure_texture("bridge_rail")
+		_deck_tiles(rail, r, start, deck_top, TILE * 0.65, TILE * 2.0, modulate)
+	if deck == null:
+		_c.draw_rect(Rect2(r.position.x, deck_top, r.size.x, 8.0), Color(0.60, 0.43, 0.25, alpha))
 	else:
-		# Навес рыбаков на береговом конце.
-		var land_left := Mat.is_solid(colony.world.get_mat(p.rect.position.x, p.rect.position.y + 1))
-		var hx := r.position.x if land_left else r.end.x - TILE * 1.6
-		var hw := TILE * 1.6
-		_c.draw_rect(Rect2(hx + 4, deck_y - TILE * 1.3, hw - 8, TILE * 1.3), Color(0.72, 0.56, 0.36, alpha))
-		_c.draw_colored_polygon(PackedVector2Array([
-			Vector2(hx - 4, deck_y - TILE * 1.3), Vector2(hx + hw * 0.5, deck_y - TILE * 2.1),
-			Vector2(hx + hw + 4, deck_y - TILE * 1.3)]), Color(0.55, 0.25, 0.2, alpha))
-		# Сети на шестах.
-		_c.draw_line(Vector2(hx + hw + 10, deck_y), Vector2(hx + hw + 10, deck_y - 30), dark, 2.0)
+		_deck_tiles(deck, r, start, deck_top + 9.0, 12.0 if pier else 10.0, TILE * 2.0, modulate)
+	if pier:
+		_draw_pier_shelter(p, r, deck_top, modulate)
 
+
+func _deck_tiles(tex: Texture2D, r: Rect2, origin: float, bottom: float, height: float, span: float, color: Color) -> void:
+	if tex == null:
+		return
+	var x := r.position.x
+	var tile_x := origin + floorf((x - origin) / span) * span
+	while x < r.end.x - 0.001:
+		var finish := minf(tile_x + span, r.end.x)
+		var src := Rect2((x - tile_x) * tex.get_width() / span, 0.0,
+			(finish - x) * tex.get_width() / span, tex.get_height())
+		_c.draw_texture_rect_region(tex, Rect2(x, bottom - height, finish - x, height), src, color)
+		x = finish
+		tile_x += span
+
+
+func _draw_pier_shelter(p: Project, r: Rect2, deck_top: float, color: Color) -> void:
+	var shelter := structure_texture("pier_shelter")
+	if shelter == null:
+		return
+	var c := p.rect.position
+	var left := Mat.is_solid(colony.world.get_mat(c.x, c.y + 1)) or Mat.is_solid(colony.world.get_mat(c.x - 1, c.y))
+	var width := minf(TILE * 2.0, r.size.x * 0.65)
+	var height := width * shelter.get_height() / shelter.get_width()
+	var x := r.position.x if left else r.end.x - width
+	_c.draw_texture_rect(shelter, Rect2(x, deck_top - height, width, height), false, color)
+	var net := structure_texture("pier_net")
+	if net != null and r.size.x - width >= TILE * 0.75:
+		var nw := TILE * 0.57
+		var nh := nw * net.get_height() / net.get_width()
+		var nx := x + width + TILE * 0.12 if left else x - nw - TILE * 0.12
+		_c.draw_texture_rect(net, Rect2(nx, deck_top - nh, nw, nh), false, color)
 
 
 ## Из чего выглядит крепь: у тоннеля и шахты — их материал, у комнаты — каркас.
