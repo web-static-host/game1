@@ -803,16 +803,32 @@ func _do_launch() -> void:
 
 const SKY_SEASONS := ["winter", "spring", "summer", "autumn"]
 const SEASON_ENDS := [2.0, 5.0, 8.0, 11.0]
+const HORIZON_COLORS := [Vector3(0.88, 0.91, 0.95), Vector3(0.83, 0.96, 0.95),
+	Vector3(0.72, 0.90, 1.0), Vector3(1.0, 0.84, 0.65)]
+const LOW_SKY_COLORS := [Vector3(0.52, 0.64, 0.80), Vector3(0.36, 0.70, 0.92),
+	Vector3(0.20, 0.60, 0.94), Vector3(0.50, 0.63, 0.80)]
+const SKY_LAYERS := {"mountains": "mountains", "forest": "forest", "near_hills": "near"}
+const EARTH_SKY_GEO := {"mountains": Vector3(36.0, -6.354, 18.916),
+	"forest": Vector3(30.0, -0.226, 5.354), "near_hills": Vector3(30.0, -6.602, 11.31)}
+const PLANET_SKY_GEO := {"mountains": Vector2(19.0, 1.0), "forest": Vector2(12.5, 2.0), "near_hills": Vector2(8.5, 3.0)}
 var _sky_season := -1
 
 
 func _apply_planet_sky() -> void:
 	_sky_season = -1
+	var m := _sky.material as ShaderMaterial
+	m.set_shader_parameter("world_seed", float(world.gen.world_seed % 1000))
+	m.set_shader_parameter("planetary_sky", _planet != "earth")
 	if _planet == "earth":
+		m.set_shader_parameter("clouds", preload("res://assets/background/clouds.png"))
 		_update_season_sky(colony.calendar_month())
 	else:
 		_set_sky_art(_planet)
-		(_sky.material as ShaderMaterial).set_shader_parameter("season_blend", 0.0)
+		var sky: Texture2D = load("res://assets/background/painted/%s/sky.webp" % _planet)
+		m.set_shader_parameter("sky_tex", sky)
+		m.set_shader_parameter("sky_aspect", float(sky.get_width()) / sky.get_height())
+		m.set_shader_parameter("horizon", _background_horizon(sky))
+		m.set_shader_parameter("season_blend", 0.0)
 	var geo: Dictionary = Planet.data(_planet).get("geo", {})
 	ChunkView.palette = geo.get("palette", Color.WHITE)
 	ChunkView.leaf = geo.get("leaf", Color.TRANSPARENT)
@@ -821,19 +837,45 @@ func _apply_planet_sky() -> void:
 func _set_sky_art(folder: String, prefix := "") -> void:
 	var dir := "res://assets/background/painted/%s/" % folder
 	var m := _sky.material as ShaderMaterial
-	var vista: Texture2D = load(dir + "vista.webp")
-	var hills: Texture2D = load(dir + "hills.webp")
-	m.set_shader_parameter(prefix + "vista", vista)
-	m.set_shader_parameter(prefix + "hills", hills)
-	m.set_shader_parameter(prefix + "hills_width", 8.0 * float(hills.get_width()) / hills.get_height())
+	for slot in SKY_LAYERS:
+		var texture: Texture2D = load(dir + SKY_LAYERS[slot] + ".webp")
+		m.set_shader_parameter(prefix + slot, texture)
+		if not prefix.is_empty():
+			continue
+		var geo: Vector3 = EARTH_SKY_GEO[slot]
+		if _planet != "earth":
+			var dimensions: Vector2 = PLANET_SKY_GEO[slot]
+			# Два куска в атласе, у каждого по 4 пикселя сверху и снизу.
+			var aspect := float(texture.get_width()) / (texture.get_height() * 0.5 - 8.0)
+			geo = Vector3(dimensions.x * aspect, -dimensions.y - dimensions.x * (1.0 - 1.0 / 1.3), dimensions.x)
+		m.set_shader_parameter("geo_" + slot, geo)
+
+
+static func _background_horizon(texture: Texture2D) -> Vector3:
+	var image := texture.get_image()
+	if image.is_compressed():
+		image.decompress()
+	var total := Vector3.ZERO
+	var count := 0
+	for x in range(0, image.get_width(), 8):
+		var pixel := image.get_pixel(x, image.get_height() - 3)
+		total += Vector3(pixel.r, pixel.g, pixel.b)
+		count += 1
+	return total / maxf(count, 1)
 
 
 func _update_season_sky(month: float) -> void:
 	var season := colony.season()
 	if season != _sky_season:
 		_sky_season = season
+		var next := (season + 1) % SKY_SEASONS.size()
 		_set_sky_art(SKY_SEASONS[season])
-		_set_sky_art(SKY_SEASONS[(season + 1) % SKY_SEASONS.size()], "next_")
+		_set_sky_art(SKY_SEASONS[next], "next_")
+		var m := _sky.material as ShaderMaterial
+		m.set_shader_parameter("horizon", HORIZON_COLORS[season])
+		m.set_shader_parameter("low_sky", LOW_SKY_COLORS[season])
+		m.set_shader_parameter("next_horizon", HORIZON_COLORS[next])
+		m.set_shader_parameter("next_low_sky", LOW_SKY_COLORS[next])
 	var end: float = SEASON_ENDS[season]
 	if season == Colony.Season.WINTER and month >= 11.0:
 		end += 12.0

@@ -65,11 +65,11 @@ def save_rocks(sheet, names):
         tile.resize((256, 256), Image.Resampling.LANCZOS).save(folder / f"{name}.png", optimize=True)
 
 
-def save_nature(sheet):
+def save_nature(sheet, names=NATURE, side=4):
     folder = ASSETS / "nature"
     folder.mkdir(parents=True, exist_ok=True)
-    for index, name in enumerate(NATURE):
-        cell = split_grid(sheet.convert("RGBA"), 4, index)
+    for index, name in enumerate(names):
+        cell = split_grid(sheet.convert("RGBA"), side, index)
         alpha = np.asarray(cell.getchannel("A"))
         components, count = label(alpha > 92)
         if count == 0:

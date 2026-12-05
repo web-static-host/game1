@@ -22,6 +22,7 @@ var units_layer: UnitLayer
 var fog: FogLayer
 var light: LightLayer
 var fx: SeasonFx
+var _young_trees: Node2D
 ## Клетка мира, находящаяся в локальной точке (0, 0).
 var origin := Vector2i.ZERO
 var _views := {}
@@ -31,6 +32,11 @@ func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D) -> void:
 	world = p_world
 	colony = p_colony
 	camera = p_camera
+	_young_trees = Node2D.new()
+	_young_trees.z_index = 1
+	_young_trees.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_young_trees.draw.connect(_draw_young_trees)
+	add_child(_young_trees)
 	structures = StructureLayer.new()
 	structures.view = self
 	structures.colony = colony
@@ -97,6 +103,24 @@ func _process(_delta: float) -> void:
 	_shift_origin_if_needed()
 	_update_chunks()
 	_redraw_dirty()
+	_young_trees.queue_redraw()
+
+
+func _draw_young_trees() -> void:
+	var half := get_viewport_rect().size * 0.5 / camera.zoom
+	var left := local_to_cell(camera.position - half)
+	var right := local_to_cell(camera.position + half)
+	var offset_growth := colony.tree_growth_offset()
+	for x in range(left.x - 3, right.x + 4):
+		var plant = world.plants.get(x)
+		if plant == null or plant["t"] != WorldGen.FEATURE_TREE or float(plant["g"]) >= 1.0:
+			continue
+		var y := world.gen.surface_y(x)
+		if y < left.y or y > right.y + 8 or not _views.has(WorldData.chunk_of(x, y - 1)):
+			continue
+		var foot := cell_to_local(Vector2i(x, y)) + Vector2(TILE * 0.5, 0.0)
+		var growth := minf(1.0, float(plant["g"]) + offset_growth)
+		ChunkView.draw_young_tree(_young_trees, world.gen, x, foot, growth, world.feature_marks.has(x))
 
 
 func _shift_origin_if_needed() -> void:

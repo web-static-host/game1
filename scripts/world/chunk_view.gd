@@ -597,8 +597,73 @@ static func foliage(x: int) -> Array:
 	return [0.0, autumn]
 
 
-const OAK_ART := ["oak_spring", "oak_summer", "oak_autumn", "oak_winter"]
+const DECIDUOUS := ["oak", "birch", "willow", "maple", "poplar"]
+const VENUS_TREES := ["venus_spiral", "venus_candelabra", "venus_coral", "venus_jelly"]
+const SEASON_ART := ["spring", "summer", "autumn", "winter"]
 const BUSH_ART := ["bush_spring", "bush_summer", "bush_autumn", "bush_winter"]
+
+
+static func tree_species(gen: WorldGen, x: int) -> String:
+	var variant := WorldGen.hash01(x, 24, gen.world_seed)
+	if gen.planet_id == "venus":
+		return VENUS_TREES[int(variant * VENUS_TREES.size())]
+	if is_spruce(x):
+		return "fir" if variant < 0.45 else "spruce"
+	return DECIDUOUS[int(variant * DECIDUOUS.size())]
+
+
+static func tree_height(gen: WorldGen, x: int, growth: float) -> float:
+	return gen.tree_height(x) * TILE * lerpf(0.11, 1.0, pow(clampf(growth, 0.0, 1.0), 0.82))
+
+
+static func _mature_tree(species: String) -> String:
+	if species.begins_with("venus_"):
+		return species
+	if species == "spruce" or species == "fir":
+		return species + ("_snow" if snow else "")
+	return species + "_" + SEASON_ART[season_art]
+
+
+static func _nature_picture(name: String) -> Texture2D:
+	if not _nature_tex.has(name):
+		_nature_tex[name] = _load("res://assets/nature/%s.png" % name)
+	return _nature_tex[name]
+
+
+static func _nature_bounds(tex: Texture2D, foot: Vector2, height: float) -> Rect2:
+	var width := minf(height * tex.get_width() / tex.get_height(), TILE * 4.0)
+	return Rect2(foot.x - width * 0.5, foot.y - height, width, height)
+
+
+## Саженец, молодое дерево и взрослая крона сменяют друг друга по мере роста.
+static func draw_young_tree(canvas: CanvasItem, gen: WorldGen, x: int, foot: Vector2, growth: float, marked: bool) -> void:
+	var species := tree_species(gen, x)
+	var height := tree_height(gen, x, growth)
+	var juvenile := "young_" + species
+	if gen.planet_id == "earth":
+		if snow:
+			juvenile = "young_conifer_snow" if is_spruce(x) else "young_winter"
+		elif season_art == 2 and not is_spruce(x):
+			juvenile = "young_autumn"
+	var to_juvenile := smoothstep(0.055, 0.20, growth)
+	var to_mature := smoothstep(0.36, 0.72, growth)
+	if to_juvenile < 1.0:
+		var seedling := "young_venus_sprout" if gen.planet_id == "venus" else "young_sprout"
+		if snow and gen.planet_id == "earth":
+			seedling = juvenile
+		_draw_tree_stage(canvas, seedling, foot, height, 1.0 - to_juvenile)
+	_draw_tree_stage(canvas, juvenile, foot, height, to_juvenile * (1.0 - to_mature))
+	_draw_tree_stage(canvas, _mature_tree(species), foot, height, to_mature)
+	if marked:
+		_draw_mark(canvas, foot - Vector2(0, height + TILE * 0.48))
+
+
+static func _draw_tree_stage(canvas: CanvasItem, pic: String, foot: Vector2, height: float, alpha: float) -> void:
+	if alpha <= 0.0:
+		return
+	var tex := _nature_picture(pic)
+	if tex != null:
+		canvas.draw_texture_rect(tex, _nature_bounds(tex, foot, height), false, Color(1.0, 1.0, 1.0, alpha))
 
 
 static func nature_season(month: float) -> int:
@@ -618,35 +683,27 @@ func _draw_feature(f: int, x: int, foot: Vector2) -> void:
 	var pic: String
 	var height: float
 	if f == WorldGen.FEATURE_TREE:
-		height = gen.tree_height(x) * TILE * (0.25 + 0.75 * world.growth(x))
-		if leaf.a > 0.0:
-			pic = "venus_tree"
-		elif is_spruce(x):
-			pic = "fir" if variant < 0.45 else "spruce"
-			if snow:
-				pic += "_snow"
-		else:
-			pic = OAK_ART[season_art]
+		if world.growth(x) < 1.0:
+			return # Рисует слой растущих деревьев.
+		height = tree_height(gen, x, 1.0)
+		pic = _mature_tree(tree_species(gen, x))
 	elif f == WorldGen.FEATURE_BOULDER:
 		height = TILE * (0.63 + variant * 0.35)
 		pic = "boulder_snow" if snow else ("slate" if variant < 0.45 else "boulder")
 	else:
 		height = TILE * (0.68 + variant * 0.21)
 		pic = BUSH_ART[season_art]
-	if not _nature_tex.has(pic):
-		_nature_tex[pic] = _load("res://assets/nature/%s.png" % pic)
-	var tex: Texture2D = _nature_tex[pic]
+	var tex := _nature_picture(pic)
 	if tex == null:
 		return
-	var width := minf(height * tex.get_width() / tex.get_height(), TILE * 4.0)
-	var r := Rect2(foot.x - width * 0.5, foot.y - height, width, height)
+	var r := _nature_bounds(tex, foot, height)
 	_b.layer = 1
 	_b.draw_texture_rect(tex, r)
 	_b.layer = 2
 	if f == WorldGen.FEATURE_BUSH:
 		_draw_berries(x, r)
 	if world.feature_marks.has(x):
-		_draw_mark(foot - Vector2(0, height + TILE * 0.48))
+		_draw_mark(_b, foot - Vector2(0, height + TILE * 0.48))
 	_b.layer = 1
 
 
@@ -660,10 +717,10 @@ func _draw_berries(x: int, r: Rect2) -> void:
 
 
 ## Значок «собрать»: жёлтый кружок со стрелкой вниз.
-func _draw_mark(p: Vector2) -> void:
-	_b.draw_circle(p, 11, Color(0, 0, 0, 0.5))
-	_b.draw_circle(p, 9, MARK)
-	_b.draw_colored_polygon(PackedVector2Array([p + Vector2(-5, -3), p + Vector2(5, -3), p + Vector2(0, 5)]), Color(0.2, 0.15, 0.05))
+static func _draw_mark(canvas: Object, p: Vector2) -> void:
+	canvas.draw_circle(p, 11, Color(0, 0, 0, 0.5))
+	canvas.draw_circle(p, 9, MARK)
+	canvas.draw_colored_polygon(PackedVector2Array([p + Vector2(-5, -3), p + Vector2(5, -3), p + Vector2(0, 5)]), Color(0.2, 0.15, 0.05))
 
 
 

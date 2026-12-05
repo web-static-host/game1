@@ -5008,6 +5008,11 @@ func _plant_tick(dt: float) -> void:
 		grow_plants(tick)
 
 
+## Визуальный рост между тиками, без изменения сохранённого состояния дерева.
+func tree_growth_offset() -> float:
+	return _plant_t / TREE_GROW_TIME
+
+
 ## Рост деревьев, ягоды, новые растения рядом со старыми, восстановление рыбы.
 func grow_plants(t: float) -> void:
 	var k := t / PLANT_TICK

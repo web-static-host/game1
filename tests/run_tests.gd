@@ -1797,11 +1797,27 @@ func test_environment_art() -> void:
 		if name == "earth":
 			continue
 		var dir := "res://assets/background/painted/%s/" % name
-		check(ResourceLoader.exists(dir + "vista.webp", "Texture2D")
-			and ResourceLoader.exists(dir + "hills.webp", "Texture2D"), "фон %s: два слоя" % name)
+		var layers := ["vista", "mountains", "forest", "near"]
+		if Planet.DATA.has(name):
+			layers.append("sky")
+		for layer: String in layers:
+			check(ResourceLoader.exists(dir + layer + ".webp", "Texture2D"), "фон %s: слой %s" % [name, layer])
 	check([ChunkView.nature_season(2.0), ChunkView.nature_season(5.0), ChunkView.nature_season(8.0),
 		ChunkView.nature_season(11.0), ChunkView.nature_season(1.0)] == [0, 1, 2, 3, 3],
 		"спрайты деревьев и кустов меняются по календарю")
+	var ground := WorldGen.new(27)
+	var venus := WorldGen.new(27, WorldGen.LATEST, "venus")
+	var earth_types := {}
+	var venus_types := {}
+	for x in range(-50, 51):
+		earth_types[ChunkView.tree_species(ground, x)] = true
+		venus_types[ChunkView.tree_species(venus, x)] = true
+	check(earth_types.size() == 7 and venus_types.size() == 4, "семь земных видов и четыре венерианских")
+	for species in earth_types.keys() + venus_types.keys():
+		check(ResourceLoader.exists("res://assets/nature/young_%s.png" % species, "Texture2D"), "саженец %s" % species)
+	var young := ChunkView.tree_height(ground, 0, 0.05)
+	var middle := ChunkView.tree_height(ground, 0, 0.5)
+	check(young < middle and middle < ChunkView.tree_height(ground, 0, 1.0), "дерево плавно набирает высоту")
 
 
 func test_darkness() -> void:

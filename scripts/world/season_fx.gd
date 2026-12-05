@@ -84,7 +84,7 @@ func _draw() -> void:
 			var surf := _surface(x)
 			if surf < a.y - 8 or surf > b.y + 2:
 				continue
-			var h := world.gen.tree_height(x) * TILE
+			var h := ChunkView.tree_height(world.gen, x, world.growth(x))
 			var top := view.cell_to_local(Vector2i(x, surf)) + Vector2(TILE * 0.5, -h * 0.75)
 			for k in LEAVES_PER_TREE:
 				var ph := WorldGen.hash01(x, k, 990)
