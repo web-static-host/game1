@@ -176,14 +176,14 @@ func load_progress() -> float:
 	return float(have) / total
 
 
-## Время года: снег и листва. Куски перерисовываются, когда листва заметно сменилась
-## (шаг — четверть месяца).
+## Снег и сезонные спрайты. Для частиц хранится также дробный месяц.
 func set_season(winter: bool, month: float) -> void:
-	var m := snappedf(month, 0.25)
-	if ChunkView.snow == winter and is_equal_approx(ChunkView.season_m, m):
+	ChunkView.season_m = fposmod(snappedf(month, 0.25), 12.0)
+	var art := ChunkView.nature_season(month) if world.gen.planet_id == "earth" else ChunkView.season_art
+	if ChunkView.snow == winter and ChunkView.season_art == art:
 		return
 	ChunkView.snow = winter
-	ChunkView.season_m = m
+	ChunkView.season_art = art
 	# Снег и листва — только у поверхности (земля, деревья, озёра): глубокие куски не трогаем
 	# (раньше перерисовывались все загруженные — рывок на каждой смене сезона).
 	var size := ChunkData.SIZE

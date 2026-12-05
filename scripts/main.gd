@@ -238,12 +238,9 @@ func _build_scene() -> void:
 	_sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/sky.gdshader")
-	# Слои фона (горы, лес, холмы, облака) — картинки из assets/background/.
-	for n in ["mountains_1", "mountains_2", "forest_1", "forest_2", "hills_1", "hills_2", "clouds"]:
-		mat.set_shader_parameter(n, load("res://assets/background/%s.png" % n))
-	mat.set_shader_parameter("world_seed", float(world.gen.world_seed % 1000))
 	_sky.material = mat
 	sky_layer.add_child(_sky)
+	_apply_planet_sky()
 
 	_night = CanvasModulate.new()
 	add_child(_night)
@@ -521,10 +518,10 @@ func _switch_world(planet: String) -> void:
 	hud.log_event("%s: гавриков %d" % [Planet.planet_name(planet), colony.units.size()], "info")
 
 
-## Картинка планеты для списков — её горы с неба (у Земли — свои).
+## Картинка планеты для списков — тот же дальний пейзаж, что и в мире.
 static func _planet_tex(id: String) -> String:
-	var p := "res://assets/background/%s/mountains.png" % id
-	return p if ResourceLoader.exists(p) else "res://assets/background/mountains_1.png"
+	var p := "res://assets/background/painted/%s/vista.webp" % id
+	return p if ResourceLoader.exists(p) else "res://assets/background/painted/summer/vista.webp"
 
 
 ## Описание планеты — первое предложение (дальше — в «Описании»).
@@ -804,78 +801,43 @@ func _do_launch() -> void:
 	get_tree().create_timer(StructureLayer.LAUNCH_IGNITE + 3.0).timeout.connect(_show_worlds)
 
 
-## Свой фон планеты (assets/background/<планета>/, art_src/backgrounds/planets/prepare_planet.py):
-## слой → [слот шейдера, высота куска в клетках, насколько низ рисунка уходит под землю].
-## Дальние горы — в слот гор (параллакс 0.15), холмы — в слот леса (0.3), ближний край —
-## в слот холмов (0.45). Ширина куска — по пропорциям картинки (у разных планет полосы
-## разной высоты, а горы на экране должны быть одного роста).
-const PLANET_LAYERS := {"mountains": ["mountains", 19.0, 1.0], "hills": ["forest", 12.5, 2.0], "near": ["hills", 8.5, 3.0]}
-const EARTH_GEO := {"mountains": Vector3(36.0, -6.354, 18.916), "forest": Vector3(30.0, -0.226, 5.354), "hills": Vector3(30.0, -6.602, 11.31)}
+const SKY_SEASONS := ["winter", "spring", "summer", "autumn"]
+const SEASON_ENDS := [2.0, 5.0, 8.0, 11.0]
+var _sky_season := -1
 
 
-## Небо планеты: если для неё нарисован свой фон — его слои и небо; иначе земные горы в её
-## оттенке (без лесов, холмов с травой и облаков).
 func _apply_planet_sky() -> void:
-	var m := _sky.material as ShaderMaterial
-	var earth := _planet == "earth"
-	var dir := "res://assets/background/%s/" % _planet
-	var own := not earth and ResourceLoader.exists(dir + "sky.png")
-	for slot in EARTH_GEO:
-		m.set_shader_parameter("geo_" + slot, EARTH_GEO[slot])
-	m.set_shader_parameter("use_sky", 1.0 if own else 0.0)
-	m.set_shader_parameter("haze_k", 0.2 if own else 1.0)
-	if own:
-		var sky: Texture2D = load(dir + "sky.png")
-		m.set_shader_parameter("sky_tex", sky)
-		m.set_shader_parameter("sky_aspect", float(sky.get_width()) / sky.get_height())
-		m.set_shader_parameter("sky_horizon", _bottom_color(sky))
-		for layer in PLANET_LAYERS:
-			var spec: Array = PLANET_LAYERS[layer]
-			var t: Texture2D = load(dir + layer + ".png")
-			var th: float = spec[1]
-			var tw := th * t.get_width() / t.get_height()
-			# Низ картинки продлён на 30% (prepare.py, PAD) — он весь под землёй.
-			var pad := th - th / 1.3
-			m.set_shader_parameter("geo_" + spec[0], Vector3(tw, -spec[2] - pad, th))
-			m.set_shader_parameter(spec[0] + "_1", t)
-			m.set_shader_parameter(spec[0] + "_2", t)
-		m.set_shader_parameter("clouds", load(dir + "clouds.png") if ResourceLoader.exists(dir + "clouds.png") else _blank_tex())
-		m.set_shader_parameter("tint", Vector3.ONE)
+	_sky_season = -1
+	if _planet == "earth":
+		_update_season_sky(colony.calendar_month())
 	else:
-		for n in ["mountains_1", "mountains_2"]:
-			m.set_shader_parameter(n, load("res://assets/background/%s.png" % n))
-		for n in ["forest_1", "forest_2", "hills_1", "hills_2", "clouds"]:
-			m.set_shader_parameter(n, load("res://assets/background/%s.png" % n) if earth else _blank_tex())
-		var tint: Color = Planet.data(_planet)["sky"]
-		m.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
-	# Породы и листва — своего цвета у каждой планеты.
+		_set_sky_art(_planet)
+		(_sky.material as ShaderMaterial).set_shader_parameter("season_blend", 0.0)
 	var geo: Dictionary = Planet.data(_planet).get("geo", {})
-	ChunkView.palette = geo.get("palette", Color(1, 1, 1))
-	ChunkView.leaf = geo.get("leaf", Color(0, 0, 0, 0))
+	ChunkView.palette = geo.get("palette", Color.WHITE)
+	ChunkView.leaf = geo.get("leaf", Color.TRANSPARENT)
 
 
-## Средний цвет нижних строк картинки неба — цвет у горизонта.
-func _bottom_color(t: Texture2D) -> Vector3:
-	var img := t.get_image()
-	if img.is_compressed():
-		img.decompress()
-	var c := Vector3.ZERO
-	var n := 0
-	for y in range(img.get_height() - 6, img.get_height()):
-		for x in range(0, img.get_width(), 8):
-			var p := img.get_pixel(x, y)
-			c += Vector3(p.r, p.g, p.b)
-			n += 1
-	return c / maxf(1.0, n)
+func _set_sky_art(folder: String, prefix := "") -> void:
+	var dir := "res://assets/background/painted/%s/" % folder
+	var m := _sky.material as ShaderMaterial
+	var vista: Texture2D = load(dir + "vista.webp")
+	var hills: Texture2D = load(dir + "hills.webp")
+	m.set_shader_parameter(prefix + "vista", vista)
+	m.set_shader_parameter(prefix + "hills", hills)
+	m.set_shader_parameter(prefix + "hills_width", 8.0 * float(hills.get_width()) / hills.get_height())
 
 
-var _blank: ImageTexture
-func _blank_tex() -> ImageTexture:
-	if _blank == null:
-		var img := Image.create(1, 1, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0, 0, 0, 0))
-		_blank = ImageTexture.create_from_image(img)
-	return _blank
+func _update_season_sky(month: float) -> void:
+	var season := colony.season()
+	if season != _sky_season:
+		_sky_season = season
+		_set_sky_art(SKY_SEASONS[season])
+		_set_sky_art(SKY_SEASONS[(season + 1) % SKY_SEASONS.size()], "next_")
+	var end: float = SEASON_ENDS[season]
+	if season == Colony.Season.WINTER and month >= 11.0:
+		end += 12.0
+	(_sky.material as ShaderMaterial).set_shader_parameter("season_blend", smoothstep(end - 0.22, end, month))
 
 
 func _apply_offline(since_unix: float) -> void:
@@ -3998,10 +3960,8 @@ func _update_sky(delta := 0.0) -> void:
 	var light := colony.daylight()
 	m.set_shader_parameter("daylight", light)
 	var month := colony.calendar_month()
-	var earth := world.gen.planet_id == "earth"
-	m.set_shader_parameter("spring", smoothstep(1.7, 2.8, month) * (1.0 - smoothstep(4.3, 5.3, month)) if earth else 0.0)
-	m.set_shader_parameter("autumn", smoothstep(7.5, 8.8, month) * (1.0 - smoothstep(10.5, 11.4, month)) if earth else 0.0)
-	m.set_shader_parameter("winter", 1.0 if colony.is_winter() else 0.0)
+	if _planet == "earth":
+		_update_season_sky(month)
 	m.set_shader_parameter("cam_x", world_view.origin.x + camera.position.x / ChunkView.TILE)
 	m.set_shader_parameter("view_w", get_viewport_rect().size.x / camera.zoom.x / ChunkView.TILE)
 	# Фон стоит на самой низкой земле в кадре (с запасом по краям), иначе там, где

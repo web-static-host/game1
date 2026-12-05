@@ -52,6 +52,8 @@ func _process(delta: float) -> void:
 			_haze[x] = move_toward(_haze[x], target, delta * HAZE_FADE)
 		queue_redraw()
 		return
+	if colony.world.gen.planet_id != "earth":
+		return
 	# Ни снега, ни листопада — рисовать нечего (раньше слой перерисовывался каждый кадр).
 	var m := ChunkView.season_m
 	var active := ChunkView.snow or (m >= 8.6 and m < 11.2)
@@ -68,6 +70,8 @@ func _draw() -> void:
 	var b := view.local_to_cell(view.camera.position + half)
 	if _gas_sky():
 		_draw_haze(a, b, t)
+	if world.gen.planet_id != "earth":
+		return
 	var m := ChunkView.season_m
 	if m >= 8.6 and m < 11.2:
 		# Листопад.

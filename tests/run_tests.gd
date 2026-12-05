@@ -40,6 +40,7 @@ func _initialize() -> void:
 	test_wear_and_repair()
 	test_calendar()
 	test_seasons()
+	test_environment_art()
 	test_darkness()
 	test_elements()
 	test_gas_alarm()
@@ -1780,6 +1781,27 @@ func test_seasons() -> void:
 	colony.elements.affect_unit(u, 10.0)
 	check(u.health < 100.0 or u.stat("cold") > 1.3, "на морозе гаврик мёрзнет (%.1f)" % u.health)
 	check(colony.winter_food_need() > 0.0, "колония знает, сколько еды нужно на зиму")
+
+
+func test_environment_art() -> void:
+	var textures := {}
+	for m in range(Mat.COUNT):
+		if not Mat.is_solid(m) and m != Mat.MAGMA:
+			continue
+		var file: String = ChunkView.ROCK_FILES.get(m, "")
+		check(not file.is_empty() and not textures.has(file)
+			and ResourceLoader.exists("res://assets/ground/materials/%s.png" % file, "Texture2D"),
+			"у материала «%s» своя текстура" % Mat.name_of(m))
+		textures[file] = true
+	for name in ["spring", "summer", "autumn", "winter"] + Planet.DATA.keys():
+		if name == "earth":
+			continue
+		var dir := "res://assets/background/painted/%s/" % name
+		check(ResourceLoader.exists(dir + "vista.webp", "Texture2D")
+			and ResourceLoader.exists(dir + "hills.webp", "Texture2D"), "фон %s: два слоя" % name)
+	check([ChunkView.nature_season(2.0), ChunkView.nature_season(5.0), ChunkView.nature_season(8.0),
+		ChunkView.nature_season(11.0), ChunkView.nature_season(1.0)] == [0, 1, 2, 3, 3],
+		"спрайты деревьев и кустов меняются по календарю")
 
 
 func test_darkness() -> void:

@@ -57,7 +57,7 @@ func _group(tex: Texture2D) -> Array:
 		var sg := [PackedVector2Array(), PackedColorArray(), PackedVector2Array(), tex, _order.size()]
 		_order.append(sg)
 		return sg
-	var rank := 1 if tex == null else (0 if ground_textures.has(tex) else 2)
+	var rank := 2 if tex == null else int(ground_textures.get(tex, 3))
 	var key := [layer, rank, tex]
 	var g = _groups.get(key)
 	if g == null:
