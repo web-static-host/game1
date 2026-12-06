@@ -5,10 +5,16 @@ extends Control
 const GAME_SCENE := "res://scenes/main.tscn"
 const BG := Color(0.16, 0.08, 0.04)
 const PANEL_W := 640.0
+const ROOT_PANEL_W := 440.0
+const SHOWCASE_SIZE := 578.0
+const SHOWCASE_GAP := 48.0
+const SCREEN_MARGIN := 28.0
 const LIST_H := 330.0
 
 var _content: VBoxContainer
-var _logo: TextureRect
+var _panel: PanelContainer
+var _showcase: MenuColony
+var _backdrop: TextureRect
 ## Стек экранов: [имя, параметр] — «Назад» возвращает на предыдущий.
 var _stack: Array = []
 
@@ -22,27 +28,49 @@ func _ready() -> void:
 	bg.color = BG
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	_backdrop = _menu_backdrop()
+	add_child(_backdrop)
 	var row := HBoxContainer.new()
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 48)
+	row.add_theme_constant_override("separation", roundi(SHOWCASE_GAP))
 	add_child(row)
-	# Логотип — только на главном экране меню.
-	_logo = TextureRect.new()
-	_logo.texture = load("res://assets/logo/logo.png")
-	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_logo.custom_minimum_size = Vector2(300, 300)
-	_logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(_logo)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(PANEL_W, 0)
-	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(panel)
+	_showcase = MenuColony.new()
+	_showcase.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_showcase)
+	_panel = PanelContainer.new()
+	_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(_panel)
 	_content = VBoxContainer.new()
 	_content.add_theme_constant_override("separation", 12)
-	panel.add_child(_content)
+	_panel.add_child(_content)
+	resized.connect(_fit_menu)
 	_open("root")
+
+
+func _menu_backdrop() -> TextureRect:
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
+	ramp.colors = PackedColorArray([Color("34423a"), Color("203334"), Color("101e27")])
+	var texture := GradientTexture2D.new()
+	texture.gradient = ramp
+	texture.fill_from = Vector2(0.0, 0.0)
+	texture.fill_to = Vector2(0.94, 0.82)
+	var bg := TextureRect.new()
+	bg.texture = texture
+	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return bg
+
+
+func _fit_menu() -> void:
+	var width := maxf(0.0, size.x - SCREEN_MARGIN * 2.0)
+	var panel_w := minf(ROOT_PANEL_W, width * 0.5) if _showcase.visible else minf(PANEL_W, width)
+	_panel.custom_minimum_size.x = panel_w
+	if _showcase.visible:
+		var edge := maxf(0.0, minf(SHOWCASE_SIZE, minf(width - panel_w - SHOWCASE_GAP, size.y - SCREEN_MARGIN * 2.0)))
+		_showcase.custom_minimum_size = Vector2.ONE * edge
 
 
 func _notification(what: int) -> void:
@@ -69,7 +97,9 @@ func _show() -> void:
 		_content.remove_child(c)
 		c.queue_free()
 	var top: Array = _stack[-1]
-	_logo.visible = top[0] == "root"
+	_showcase.visible = top[0] == "root"
+	_backdrop.visible = _showcase.visible
+	_fit_menu()
 	match top[0]:
 		"root":
 			_root()
@@ -84,12 +114,12 @@ func _show() -> void:
 
 
 ## Заголовок окна — бирюзовая плашка, как разделы окна «Строительство» (оранжевая — у главной кнопки).
-func _title(text: String) -> void:
+func _title(text: String, font_size := 34) -> void:
 	# Просто заголовок окна — крупные белые буквы с тёмной обводкой и тонкая оранжевая черта
 	# под ними. Без плашки: плашка с градиентом выглядит как кнопка.
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	var t := Hud._label(text.to_upper(), 34, Color.WHITE)
+	var t := Hud._label(text.to_upper(), font_size, Color.WHITE)
 	t.add_theme_font_override("font", Fonts.black())
 	t.add_theme_color_override("font_outline_color", UiStyle.WINDOW_BOTTOM)
 	t.add_theme_constant_override("outline_size", 8)
@@ -138,6 +168,7 @@ func _scroll() -> VBoxContainer:
 # --- Экраны ------------------------------------------------------------------------------
 
 func _root() -> void:
+	_title("Гаврики", 48)
 	var last := Worlds.latest()
 	if not last.is_empty():
 		_button(_content, "Продолжить", func() -> void:
