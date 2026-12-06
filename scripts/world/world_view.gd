@@ -28,7 +28,7 @@ var origin := Vector2i.ZERO
 var _views := {}
 
 
-func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D) -> void:
+func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D, with_models := true) -> void:
 	world = p_world
 	colony = p_colony
 	camera = p_camera
@@ -45,6 +45,7 @@ func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D) -> void:
 	structures.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(structures)
 	units_layer = UnitLayer.new()
+	units_layer.with_models = with_models
 	units_layer.view = self
 	units_layer.colony = colony
 	units_layer.z_index = 10

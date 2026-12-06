@@ -59,6 +59,7 @@ const TOOLS := {
 var view: WorldView
 var colony: Colony
 var selected_unit := 0
+var with_models := true
 var _nodes := {}
 var _overlay: Node2D
 var _models: ModelSprites
@@ -87,6 +88,7 @@ class CreatureSprite:
 	extends Node2D
 	var looks := {}
 	var pose := ""
+	var with_models := true
 	var cache := {}
 	var _drawn := {}
 	var _shown: Node2D
@@ -127,7 +129,7 @@ class CreatureSprite:
 		_shown = n
 
 	func _is_model() -> bool:
-		return ModelSprites.shared != null and ModelSprites.shared.is_baked and ModelSprites.enabled \
+		return with_models and ModelSprites.shared != null and ModelSprites.shared.is_baked and ModelSprites.enabled \
 			and ModelSprites.fits(looks)
 
 	## Модель запеклась или её включили/выключили — рисуем заново.
@@ -157,9 +159,10 @@ class CreatureSprite:
 
 
 func _ready() -> void:
-	_models = ModelSprites.new()
-	_models.baked.connect(refresh)
-	add_child(_models)
+	if with_models:
+		_models = ModelSprites.new()
+		_models.baked.connect(refresh)
+		add_child(_models)
 	_overlay = Node2D.new()
 	_overlay.z_index = 1
 	add_child(_overlay)
@@ -179,6 +182,7 @@ func _process(delta: float) -> void:
 			if node != null:
 				node.queue_free()
 			node = CreatureSprite.new()
+			node.with_models = with_models
 			node.looks = Genetics.looks(u.genome) if not u.genome.is_empty() else {}
 			node.looks["_gen"] = u.genome
 			add_child(node)
@@ -316,7 +320,7 @@ func refresh() -> void:
 
 ## Гаврик нарисован 3D-моделью.
 func _is_model(node: CreatureSprite) -> bool:
-	return _models.is_baked and ModelSprites.enabled and ModelSprites.fits(node.looks)
+	return _models != null and _models.is_baked and ModelSprites.enabled and ModelSprites.fits(node.looks)
 
 
 ## Точка ступней гаврика в координатах слоя.

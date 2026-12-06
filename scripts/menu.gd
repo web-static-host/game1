@@ -5,16 +5,14 @@ extends Control
 const GAME_SCENE := "res://scenes/main.tscn"
 const BG := Color(0.16, 0.08, 0.04)
 const PANEL_W := 640.0
-const ROOT_PANEL_W := 440.0
-const SHOWCASE_SIZE := 578.0
-const SHOWCASE_GAP := 48.0
-const SCREEN_MARGIN := 28.0
+const ROOT_PANEL_W := 354.0
+const SCREEN_MARGIN := 34.0
 const LIST_H := 330.0
 
 var _content: VBoxContainer
 var _panel: PanelContainer
 var _showcase: MenuColony
-var _backdrop: TextureRect
+var _row: HBoxContainer
 ## Стек экранов: [имя, параметр] — «Назад» возвращает на предыдущий.
 var _stack: Array = []
 
@@ -28,19 +26,21 @@ func _ready() -> void:
 	bg.color = BG
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	_backdrop = _menu_backdrop()
-	add_child(_backdrop)
-	var row := HBoxContainer.new()
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", roundi(SHOWCASE_GAP))
-	add_child(row)
 	_showcase = MenuColony.new()
-	_showcase.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(_showcase)
+	_showcase.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_showcase)
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_theme_constant_override("margin_left", roundi(SCREEN_MARGIN))
+	margin.add_theme_constant_override("margin_right", roundi(SCREEN_MARGIN))
+	add_child(margin)
+	_row = HBoxContainer.new()
+	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(_row)
 	_panel = PanelContainer.new()
 	_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(_panel)
+	_row.add_child(_panel)
 	_content = VBoxContainer.new()
 	_content.add_theme_constant_override("separation", 12)
 	_panel.add_child(_content)
@@ -48,29 +48,11 @@ func _ready() -> void:
 	_open("root")
 
 
-func _menu_backdrop() -> TextureRect:
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.52, 1.0])
-	ramp.colors = PackedColorArray([Color("34423a"), Color("203334"), Color("101e27")])
-	var texture := GradientTexture2D.new()
-	texture.gradient = ramp
-	texture.fill_from = Vector2(0.0, 0.0)
-	texture.fill_to = Vector2(0.94, 0.82)
-	var bg := TextureRect.new()
-	bg.texture = texture
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	return bg
-
-
 func _fit_menu() -> void:
 	var width := maxf(0.0, size.x - SCREEN_MARGIN * 2.0)
-	var panel_w := minf(ROOT_PANEL_W, width * 0.5) if _showcase.visible else minf(PANEL_W, width)
-	_panel.custom_minimum_size.x = panel_w
-	if _showcase.visible:
-		var edge := maxf(0.0, minf(SHOWCASE_SIZE, minf(width - panel_w - SHOWCASE_GAP, size.y - SCREEN_MARGIN * 2.0)))
-		_showcase.custom_minimum_size = Vector2.ONE * edge
+	var main: bool = not _stack.is_empty() and _stack[-1][0] == "root"
+	_row.alignment = BoxContainer.ALIGNMENT_END if main else BoxContainer.ALIGNMENT_CENTER
+	_panel.custom_minimum_size.x = minf(ROOT_PANEL_W if main else PANEL_W, width)
 
 
 func _notification(what: int) -> void:
@@ -97,8 +79,6 @@ func _show() -> void:
 		_content.remove_child(c)
 		c.queue_free()
 	var top: Array = _stack[-1]
-	_showcase.visible = top[0] == "root"
-	_backdrop.visible = _showcase.visible
 	_fit_menu()
 	match top[0]:
 		"root":
@@ -310,6 +290,7 @@ func _play(wid: String, sid: String, offline: bool) -> void:
 	var pic := LoadingScreen.pick_picture()
 	Worlds.launch = {"world": wid, "save": sid, "offline": offline, "picture": pic}
 	Worlds.touch(wid)
+	_showcase.hide()
 	# Экран загрузки — сразу: мир читается и строится несколько секунд (кадр, чтобы он успел
 	# показаться); в игре тот же экран держится, пока мир не догрузится.
 	var ls := LoadingScreen.make(pic)
