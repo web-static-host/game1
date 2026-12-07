@@ -3,6 +3,7 @@ extends Node2D
 ## Рисует стройки и готовые постройки, прогресс копки и рамку новой стройки.
 
 const TILE := ChunkView.TILE
+const DECK_RISE := 5.0
 const DIG_EDGE := Color(1.0, 0.82, 0.25, 0.95)
 const DIG_FILL := Color(1.0, 0.82, 0.25, 0.16)
 const BUILD_EDGE := Color(1.0, 0.55, 0.15, 0.95)
@@ -3785,7 +3786,7 @@ func _draw_deck(p: Project, r: Rect2, alpha: float, stage := 1.0) -> void:
 	var pier := p.kind == Project.Kind.PIER
 	var deck := structure_texture("pier_deck" if pier else "bridge_deck")
 	var piling := structure_texture("pier_piling" if pier else "bridge_piling")
-	var deck_top := r.end.y - 5.0
+	var deck_top := r.end.y - DECK_RISE
 	var span := TILE * (1.5 if pier else 2.0)
 	var full := _rect_px(p.rect)
 	var start := full.position.x

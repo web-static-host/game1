@@ -7,7 +7,7 @@ const MODEL_PACK := "res://assets/menu/model_sheets.res"
 const TILE := ChunkView.TILE
 const CAMERA_SPEED := 0.85
 const MAX_VIEW_HEIGHT := 504.0
-const WORLD_HEIGHT := 27.0
+const WORLD_HEIGHT := 29.0
 
 const CARGOS := [
 	["", "", "wood", ""], ["iron_ore", "", "stone", ""], ["", "", "", ""], ["food", "", "", ""],
@@ -20,6 +20,7 @@ class Walker:
 	var next_stop := 0
 	var wait := 0.0
 	var pause := 4.0
+	var use_lift := false
 
 class District:
 	var buildings: Array[Project]
@@ -68,7 +69,7 @@ func _ready() -> void:
 	_view = WorldView.new()
 	_viewport.add_child(_view)
 	_view.setup(_world, _colony, _camera, load(MODEL_PACK), false)
-	_view.chunk_limit = 1
+	_view.stream_meshes = true
 	_view.fog.hide()
 	_view.fog.set_process(false)
 	_view.light.hide()
@@ -189,7 +190,7 @@ func _stream() -> void:
 		for walker in district.walkers:
 			_colony.units.append(walker.unit)
 	_world.evict_outside(_view.visible_chunk_rect().grow(4))
-	_terrain.trim_lakes(first - 5, last + 5)
+	_terrain.trim_layouts(first - 5, last + 5)
 
 
 func _register_buildings() -> void:
@@ -215,22 +216,26 @@ func _make_walkers(key: int) -> Array[Walker]:
 	rng.seed = (key + 317) * 15739
 	var here := key * MenuTerrain.DISTRICT
 	var next := here + MenuTerrain.DISTRICT
+	var stairs := here + _terrain.stairs_x(key)
+	var next_stairs := next + _terrain.stairs_x(key + 1)
 	var street := _terrain.height_of(key) - 1
 	var next_street := _terrain.height_of(key + 1) - 1
 	var side := _terrain.side_floor(key)
-	var gallery := MenuTerrain.GALLERY
+	var gallery := _terrain.gallery_floor(key)
+	var next_gallery := _terrain.gallery_floor(key + 1)
 	var branch := _terrain.loft_floor(key)
 	if branch == street:
 		branch = side
 	var stops := [
-		[Vector2i(here + 16, street), Vector2i(next + 16, next_street), Vector2i(next + 25, gallery), Vector2i(here + 15, side)],
-		[Vector2i(here + 16, _terrain.deep_floor(key)), Vector2i(next + 25, gallery), Vector2i(next + 11, next_street), Vector2i(here + 11, street)],
-		[Vector2i(here + 11, street), Vector2i(here + 16, branch), Vector2i(next + 16, _terrain.side_floor(key + 1)), Vector2i(next + 16, next_street)],
-		[Vector2i(here + 12, gallery), Vector2i(here + 24, gallery), Vector2i(next + 12, gallery), Vector2i(here + 16, side)],
+		[Vector2i(stairs - 2, street), Vector2i(next_stairs - 2, next_street), Vector2i(next_stairs + 4, next_gallery), Vector2i(stairs - 3, side)],
+		[Vector2i(stairs - 3, _terrain.deep_floor(key)), Vector2i(next_stairs + 4, next_gallery), Vector2i(next + 11, next_street), Vector2i(here + 11, street)],
+		[Vector2i(here + 11, street), Vector2i(stairs - 3, branch), Vector2i(next_stairs - 3, _terrain.side_floor(key + 1)), Vector2i(next_stairs - 2, next_street)],
+		[Vector2i(stairs - 3, gallery), Vector2i(stairs + 4, gallery), Vector2i(next_stairs - 3, next_gallery), Vector2i(stairs - 3, side)],
 	]
 	for i in stops.size():
 		var walker := Walker.new()
 		walker.stops.assign(stops[i])
+		walker.use_lift = i < 2
 		walker.cargo = CARGOS[i]
 		walker.pause = rng.randf_range(3.0, 7.0)
 		var u := Unit.new()
@@ -294,7 +299,7 @@ func _set_activity(u: Unit) -> void:
 func _depart(walker: Walker, stop: int) -> void:
 	var u := walker.unit
 	walker.next_stop = (stop + 1) % walker.stops.size()
-	u.path = _walk_path(u.cell(), walker.stops[walker.next_stop])
+	u.path = _walk_path(u.cell(), walker.stops[walker.next_stop], walker.use_lift)
 	u.path_i = 0
 	u.node_ok_i = -1
 	u.state = Unit.State.MOVE
@@ -305,7 +310,7 @@ func _depart(walker: Walker, stop: int) -> void:
 	u.task = Unit.Task.HAUL if u.haul_stage == 1 else Unit.Task.GOTO
 
 
-func _walk_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+func _walk_path(from: Vector2i, to: Vector2i, use_lift := false) -> Array[Vector2i]:
 	var path: Array[Vector2i] = []
 	var from_district := MenuTerrain.district_at(from.x)
 	var to_district := MenuTerrain.district_at(to.x)
@@ -315,26 +320,37 @@ func _walk_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 		while x != to.x:
 			x += step
 			path.append(Vector2i(x, _terrain.land_y(x) - 1))
-	elif from_district == to_district and from.y == to.y:
+	elif from_district == to_district:
+		if from.y != to.y:
+			var x := _terrain.route_shaft(from_district, from.y, to.y, use_lift)
+			_append_leg(path, from, Vector2i(x, from.y))
+			_append_leg(path, Vector2i(x, from.y), Vector2i(x, to.y))
+			from = Vector2i(x, to.y)
 		_append_leg(path, from, to)
 	else:
-		var floor_y := to.y if from_district == to_district else MenuTerrain.GALLERY
-		_append_through_shafts(path, from, to, from_district * MenuTerrain.DISTRICT + MenuTerrain.SHAFT,
-			to_district * MenuTerrain.DISTRICT + MenuTerrain.SHAFT, floor_y)
+		var gallery_start := _terrain.gallery_floor(from_district)
+		var gallery_end := _terrain.gallery_floor(to_district)
+		var a := _terrain.route_shaft(from_district, from.y, gallery_start, use_lift)
+		var b := _terrain.route_shaft(to_district, gallery_end, to.y, use_lift)
+		_append_leg(path, from, Vector2i(a, from.y))
+		_append_leg(path, Vector2i(a, from.y), Vector2i(a, gallery_start))
+		_append_gallery(path, Vector2i(a, gallery_start), from_district, to_district)
+		_append_leg(path, path[-1], Vector2i(b, gallery_end))
+		_append_leg(path, Vector2i(b, gallery_end), Vector2i(b, to.y))
+		_append_leg(path, Vector2i(b, to.y), to)
 	return path
 
 
-static func _append_through_shafts(path: Array[Vector2i], from: Vector2i, to: Vector2i,
-		entrance: int, exit: int, floor_y: int) -> void:
-	var shaft_in := Vector2i(entrance, from.y)
-	var passage_a := Vector2i(entrance, floor_y)
-	var passage_b := Vector2i(exit, floor_y)
-	var shaft_out := Vector2i(exit, to.y)
-	_append_leg(path, from, shaft_in)
-	_append_leg(path, shaft_in, passage_a)
-	_append_leg(path, passage_a, passage_b)
-	_append_leg(path, passage_b, shaft_out)
-	_append_leg(path, shaft_out, to)
+func _append_gallery(path: Array[Vector2i], start: Vector2i, first: int, last: int) -> void:
+	var step := signi(last - first)
+	for key in range(first, last, step):
+		var next := key + step
+		var x := maxi(key, next) * MenuTerrain.DISTRICT + MenuTerrain.JOINT
+		var seam := Vector2i(x, start.y)
+		var floor_y := _terrain.gallery_floor(next)
+		_append_leg(path, start, seam)
+		start = Vector2i(x, floor_y)
+		_append_leg(path, seam, start)
 
 
 static func _append_leg(path: Array[Vector2i], from: Vector2i, to: Vector2i) -> void:

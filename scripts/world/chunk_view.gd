@@ -82,11 +82,15 @@ var _part_meshes: Array = [[], [], [], []]
 var _lake_parts: Array[MeshInstance2D] = [null, null, null, null]
 var _soil_parts: Array[MeshInstance2D] = [null, null, null, null]
 var _surface_rocks: Array
+var streamed := false
+var _pending_parts := 0
 
 
-func setup(p_world: WorldData, p_chunk: ChunkData) -> void:
+func setup(p_world: WorldData, p_chunk: ChunkData, stream_mesh := false) -> void:
 	world = p_world
 	chunk = p_chunk
+	streamed = stream_mesh
+	_pending_parts = 15 if streamed else 0
 	_surface_rocks = world.gen.geo.get("regolith",
 		[Mat.TOPSOIL, Mat.CLAY] if world.gen.planet["plants"] else [Mat.SAND, Mat.GRAVEL])
 	for i in 4:
@@ -230,18 +234,35 @@ func _terrain_color(lx: int, ly: int, m: int, v: float) -> Color:
 
 ## Перерисовать весь кусок (все четверти).
 func redraw_all() -> void:
+	if streamed:
+		_pending_parts = 15
+		return
 	for n in _parts:
 		n.queue_redraw()
 
 
 ## Перерисовать четверть i (0 — левая верхняя, 1 — правая верхняя, 2, 3 — нижние).
 func redraw_part(i: int) -> void:
+	if streamed:
+		_pending_parts |= 1 << i
+		return
 	_parts[i].queue_redraw()
 
 
-func _draw_part(i: int) -> void:
-	if chunk == null:
-		return
+func mesh_ready() -> bool:
+	return _pending_parts == 0
+
+
+func prepare_part() -> void:
+	for i in _parts.size():
+		if _pending_parts & (1 << i):
+			_build_part(i)
+			_pending_parts &= ~(1 << i)
+			_parts[i].queue_redraw()
+			return
+
+
+func _build_part(i: int) -> void:
 	_b = _part_b[i]
 	_b.clear()
 	_b.ground_textures = _ground_textures
@@ -253,7 +274,12 @@ func _draw_part(i: int) -> void:
 	var meshes: Array = _part_meshes[i]
 	_draw_ground_mesh(meshes, _lake_parts, i, LAKE_LAYER, _lake_shader)
 	_draw_ground_mesh(meshes, _soil_parts, i, SOIL_LAYER, _soil_shader)
-	_b.render(_parts[i], meshes)
+
+
+func _draw_part(i: int) -> void:
+	if not streamed:
+		_build_part(i)
+	_part_b[i].render(_parts[i], _part_meshes[i])
 
 
 func _draw_ground_mesh(meshes: Array, parts: Array[MeshInstance2D], i: int, layer: int, shader: Callable) -> void:

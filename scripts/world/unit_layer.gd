@@ -328,9 +328,21 @@ func foot_of(u: Unit) -> Vector2:
 	var gen := colony.world.gen
 	var cx := roundi(u.pos.x)
 	var below := roundi(u.pos.y) + 1
-	if u.state != Unit.State.FALL and below == gen.surface_y(cx) and not colony.world.is_dug(cx, below) \
-			and not colony.pathing.has_structure(Vector2i(cx, below - 1)):
-		foot.y = view.cell_to_local(Vector2i.ZERO).y + gen.surface_smooth(u.pos.x + 0.5) * TILE
+	if u.state != Unit.State.FALL:
+		var left := floori(u.pos.x)
+		var t := u.pos.x - left
+		var deck_left := colony.deck.has(Vector2i(left, below - 1))
+		var deck_right := colony.deck.has(Vector2i(left + 1, below - 1))
+		if deck_left or deck_right:
+			# Между берегом и настилом опираемся на уровни прохода, без сглаживания по дну озера.
+			foot.y -= lerpf(StructureLayer.DECK_RISE if deck_left else 0.0,
+				StructureLayer.DECK_RISE if deck_right else 0.0, t)
+		elif below == gen.surface_y(cx) and not colony.world.is_dug(cx, below) \
+				and not colony.pathing.has_structure(Vector2i(cx, below - 1)):
+			# Край суши не опускается к дну, даже если на соседней клетке уже вода.
+			var y := lerpf(mini(gen.surface_y(left), gen.water_level(left)),
+				mini(gen.surface_y(left + 1), gen.water_level(left + 1)), t)
+			foot.y = view.cell_to_local(Vector2i.ZERO).y + y * TILE
 	if not _climbing(u):
 		foot.x += _spread.get(u.id, 0.0)
 	foot += _lift_off.get(u.id, Vector2.ZERO)
