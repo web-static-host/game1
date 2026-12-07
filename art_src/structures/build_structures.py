@@ -369,6 +369,50 @@ def rail(look):
     R.bolt(0.0, 0.5, -0.09, bolt, 0.025)
 
 
+def lift_shaft(width):
+    """Четырёхметровый отрезок шахты в разрезе. Стойки продолжаются за края кадра."""
+    half = width / 2
+    # Соседние крепления за границами кадра продолжают тени на стыках секций.
+    section_offsets = range(-32, 33, 4)
+    z0, z1 = section_offsets[0] - 0.2, section_offsets[-1] + 4.2
+    lining = R.mat('recessed lining', '#444844', 0.83, grain=0.8, kind='noise')
+    return_wall = R.mat('side wall', '#565855', 0.78, grain=0.45, kind='noise')
+    steel = R.mat('uprights', '#696254', 0.58, metal=0.30)
+    dark = R.mat('brackets', '#424640', 0.65, metal=0.2)
+    bolt = R.mat('fasteners', '#8e8170', 0.52, metal=0.35)
+    R.box('rear lining', -half, z0, half, z1, 0.38, 0.56, lining, 0)
+    for side in (-1, 1):
+        x = side * (half - 0.11)
+        R.box('side wall', x - 0.11, z0, x + 0.11, z1, -0.01, 0.39, return_wall, 0.025)
+        R.box('front upright', x - 0.065, z0, x + 0.065, z1, -0.12, -0.01, steel, 0.02)
+        mount = side * (half - 0.29)
+        for offset in section_offsets:
+            for z in (offset + 0.95, offset + 2.95):
+                R.box('rail mounting plate', mount - 0.12, z - 0.12, mount + 0.12, z + 0.12,
+                      0.10, 0.37, dark, 0.022)
+                R.bolt(mount, z, 0.075, bolt, 0.029)
+    conduit = half - 0.40
+    R.box('vertical conduit', conduit - 0.021, z0, conduit + 0.021, z1,
+          0.30, 0.375, dark, 0.016)
+    for offset in section_offsets:
+        R.box('recessed cross brace', -half + 0.15, offset + 2.02, half - 0.15, offset + 2.10,
+              0.32, 0.38, dark, 0.018)
+
+
+def lift_cap(head):
+    """Верхняя балка с кожухом шкива или нижняя поперечина."""
+    steel = R.mat('cap steel', '#756a57', 0.57, metal=0.28)
+    dark = R.mat('cap housing', '#424541', 0.63, metal=0.25)
+    bolt = R.mat('cap fasteners', '#a19480', 0.52, metal=0.35)
+    R.box('cross beam', -0.99, 0.16, 0.99, 0.49, -0.15, 0.12, steel, 0.07)
+    R.box('lower lip', -0.90, 0.10, 0.90, 0.22, -0.09, 0.09, dark, 0.025)
+    for x in (-0.79, 0.79):
+        R.bolt(x, 0.31, -0.17, bolt, 0.043)
+    if head:
+        R.box('pulley guard', -0.23, 0.035, 0.23, 0.39, -0.22, -0.12, dark, 0.05)
+        disc('pulley hub', 0.072, 0.04, 0.0, 0.22, -0.23, bolt, verts=24)
+
+
 # --- Сборка и рендер -------------------------------------------------------------------------
 
 ## Имя: [построить, рамка (x0, x1, z0, z1) в метрах]. Опорная точка спрайта — x = 0, z = 0.
@@ -385,6 +429,10 @@ STRUCTURES.update({
     'probe': [probe, (-1.0, 1.0, 0.0, 2.0)],
     'cab_passenger': [lambda: cab(2.0, False), (-1.0, 1.0, 0.0, 2.15)],
     'cab_cargo': [lambda: cab(3.0, True), (-1.5, 1.5, 0.0, 2.15)],
+    'lift_shaft_2': [lambda: lift_shaft(2.0), (-1.0, 1.0, 0.0, 4.0)],
+    'lift_shaft_3': [lambda: lift_shaft(3.0), (-1.5, 1.5, 0.0, 4.0)],
+    'lift_head': [lambda: lift_cap(True), (-1.0, 1.0, 0.0, 0.5)],
+    'lift_sill': [lambda: lift_cap(False), (-1.0, 1.0, 0.0, 0.5)],
 })
 for _m in BEAM_LOOK:
     STRUCTURES['support_' + _m] = [lambda m=_m: support(m), (-0.5, 0.5, 0.0, 1.0)]

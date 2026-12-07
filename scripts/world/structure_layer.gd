@@ -321,7 +321,7 @@ func _draw_static(shown: Array[Project], font: Font) -> void:
 		if has_foundation:
 			_draw_foundation(p)
 		if has_lift_back:
-			_draw_lift_back(p, _rect_px(p.rect))
+			_draw_lift_back(_rect_px(p.rect))
 	for p in shown:
 		if p.phase == Project.Phase.DONE or p.phase == Project.Phase.EQUIP:
 			_draw_done(p)
@@ -838,29 +838,35 @@ const LIFT_CAB := Color(0.86, 0.62, 0.22)
 const LIFT_CABLE := Color(0.15, 0.15, 0.17)
 const LIFT_CABLE_WIDTH := 2.0
 const MENU_CABLE_MIN_PIXELS := 2.0
-const LIFT_BACK_COLOR := Color(0.17, 0.19, 0.22)
-const LIFT_PANEL_TINT := Color(0.53, 0.56, 0.61)
-const LIFT_PANEL_HEIGHT := 2 * TILE
+const LIFT_BACK_COLOR := Color(0.20, 0.21, 0.19)
+const LIFT_SHAFT_SECTION := 4 * TILE
+const LIFT_SHAFT_CAP_HEIGHT := TILE * 0.5
+const LIFT_GUIDE_INSET := 6.0
 
 
-func _draw_lift_back(p: Project, shaft: Rect2) -> void:
+func _draw_lift_back(shaft: Rect2) -> void:
 	var visible := shaft.intersection(_rect_px(_vis)) if static_projects.is_empty() else shaft
 	_c.draw_rect(visible, LIFT_BACK_COLOR)
-	var material := p.material if p.bonus() > 1.0 else "iron"
-	var texture := structure_texture("foundation_" + material)
+	var texture := structure_texture("lift_shaft_3" if shaft.size.x >= 3 * TILE else "lift_shaft_2")
 	if texture == null:
 		return
 	var source_size := texture.get_size()
-	var tint := LIFT_PANEL_TINT.darkened(0.28) if material == "silver" else LIFT_PANEL_TINT
-	# Панели отсчитываются от верха шахты, поэтому камера не сдвигает их стыки.
-	var first := floori((visible.position.y - shaft.position.y) / LIFT_PANEL_HEIGHT)
-	var end := ceili((visible.end.y - shaft.position.y) / LIFT_PANEL_HEIGHT)
+	# Облицовка привязана к шахте по всей её высоте, включая участки вне экрана.
+	var first := floori((visible.position.y - shaft.position.y) / LIFT_SHAFT_SECTION)
+	var end := ceili((visible.end.y - shaft.position.y) / LIFT_SHAFT_SECTION)
 	for row in range(first, end):
-		var y := shaft.position.y + row * LIFT_PANEL_HEIGHT
-		var height := minf(LIFT_PANEL_HEIGHT, shaft.end.y - y)
-		var panel := Rect2(shaft.position.x + 2.0, y, shaft.size.x - 4.0, height)
-		var source := Rect2(0, 0, source_size.x, source_size.y * height / LIFT_PANEL_HEIGHT)
-		_c.draw_texture_rect_region(texture, panel, source, tint)
+		var y := shaft.position.y + row * LIFT_SHAFT_SECTION
+		var height := minf(LIFT_SHAFT_SECTION, shaft.end.y - y)
+		var section := Rect2(shaft.position.x, y, shaft.size.x, height)
+		var source := Rect2(0, 0, source_size.x, source_size.y * height / LIFT_SHAFT_SECTION)
+		_c.draw_texture_rect_region(texture, section, source)
+	var cap_size := Vector2(shaft.size.x, LIFT_SHAFT_CAP_HEIGHT)
+	var head := structure_texture("lift_head")
+	var sill := structure_texture("lift_sill")
+	if head != null:
+		_c.draw_texture_rect(head, Rect2(shaft.position, cap_size), false)
+	if sill != null:
+		_c.draw_texture_rect(sill, Rect2(Vector2(shaft.position.x, shaft.end.y - cap_size.y), cap_size), false)
 
 
 func _draw_lift(p: Project, r: Rect2) -> void:
@@ -868,13 +874,15 @@ func _draw_lift(p: Project, r: Rect2) -> void:
 	var rail: Color = LIFT_STEEL if p.bonus() <= 1.0 else (MAT_BEAM[p.material] as Array)[0]
 	if p.lift_vertical():
 		if not static_projects.is_empty():
-			_draw_lift_back(p, r)
+			_draw_lift_back(r)
 		var look := p.material if p.bonus() > 1.0 else "iron"
-		for x in [r.position.x + 3, r.end.x - 3]:
-			if _sprite_column("rail_" + look, x, r.position.y, r.end.y, 1.0):
+		var top := r.position.y + LIFT_SHAFT_CAP_HEIGHT * 0.72
+		var bottom := r.end.y - LIFT_SHAFT_CAP_HEIGHT * 0.66
+		for x in [r.position.x + LIFT_GUIDE_INSET, r.end.x - LIFT_GUIDE_INSET]:
+			if _sprite_column("rail_" + look, x, top, bottom, 1.0):
 				continue
-			_c.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), dark, 5.0)
-			_c.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), rail, 3.0)
+			_c.draw_line(Vector2(x, top), Vector2(x, bottom), dark, 5.0)
+			_c.draw_line(Vector2(x, top), Vector2(x, bottom), rail, 3.0)
 	else:
 		_c.draw_line(Vector2(r.position.x, r.end.y - 3), Vector2(r.end.x, r.end.y - 3), rail, 4.0)
 		_c.draw_line(Vector2(r.position.x, r.position.y + 4), Vector2(r.end.x, r.position.y + 4), rail, 3.0)
@@ -890,12 +898,13 @@ func _draw_lift_car(p: Project, r: Rect2) -> void:
 			y = r.position.y + (p.lift_pos - p.rect.position.y) * TILE
 		# Кабина — на высоту человека (2 м) над полом клетки, где стоит.
 		var cab := Rect2(r.position.x + 5, y - TILE + 2, r.size.x - 10, TILE * 2 - 2)
-		var anchor := Vector2(r.get_center().x, r.position.y)
+		var anchor := Vector2(r.get_center().x, r.position.y + LIFT_SHAFT_CAP_HEIGHT * 0.8)
 		var hook := Vector2(anchor.x, cab.position.y)
-		if _c == _cabins:
-			_draw_menu_cable(anchor, hook)
-		else:
-			_c.draw_line(anchor, hook, LIFT_CABLE, LIFT_CABLE_WIDTH)
+		if hook.y > anchor.y:
+			if _c == _cabins:
+				_draw_menu_cable(anchor, hook)
+			else:
+				_c.draw_line(anchor, hook, LIFT_CABLE, LIFT_CABLE_WIDTH)
 		_draw_cabin(cab, cab_col, p)
 	else:
 		var x0 := r.position.x
