@@ -5,7 +5,7 @@ extends Control
 const GAME_SCENE := "res://scenes/main.tscn"
 const BG := Color(0.16, 0.08, 0.04)
 const PANEL_W := 640.0
-const ROOT_PANEL_W := 354.0
+const ROOT_PANEL_W := 400.0
 const SCREEN_MARGIN := 34.0
 const LIST_H := 330.0
 
@@ -94,12 +94,12 @@ func _show() -> void:
 
 
 ## Заголовок окна — бирюзовая плашка, как разделы окна «Строительство» (оранжевая — у главной кнопки).
-func _title(text: String, font_size := 34) -> void:
+func _title(text: String) -> void:
 	# Просто заголовок окна — крупные белые буквы с тёмной обводкой и тонкая оранжевая черта
 	# под ними. Без плашки: плашка с градиентом выглядит как кнопка.
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
-	var t := Hud._label(text.to_upper(), font_size, Color.WHITE)
+	var t := Hud._label(text.to_upper(), 34, Color.WHITE)
 	t.add_theme_font_override("font", Fonts.black())
 	t.add_theme_color_override("font_outline_color", UiStyle.WINDOW_BOTTOM)
 	t.add_theme_constant_override("outline_size", 8)
@@ -116,15 +116,16 @@ func _title(text: String, font_size := 34) -> void:
 
 
 func _button(parent: Control, text: String, cb: Callable, col := Hud.BTN, glyph := "") -> Button:
+	var large: bool = _stack[-1][0] == "root"
 	var b := Button.new()
 	b.text = text
 	var button_icon := UiIcon.action(text) if glyph.is_empty() else glyph
 	if not button_icon.is_empty():
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		UiIcon.set_button(b, button_icon, 36)
+		UiIcon.set_button(b, button_icon, 40 if large else 36)
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(0, 64)
-	b.add_theme_font_size_override("font_size", 24)
+	b.custom_minimum_size = Vector2(0, 80 if large else 64)
+	b.add_theme_font_size_override("font_size", 26 if large else 24)
 	if col != Hud.BTN:
 		b.add_theme_stylebox_override("normal", Hud.btn_box(col))
 		b.add_theme_stylebox_override("hover", Hud.btn_box(col.lightened(0.1)))
@@ -148,7 +149,6 @@ func _scroll() -> VBoxContainer:
 # --- Экраны ------------------------------------------------------------------------------
 
 func _root() -> void:
-	_title("Гаврики", 48)
 	var last := Worlds.latest()
 	if not last.is_empty():
 		_button(_content, "Продолжить", func() -> void:
