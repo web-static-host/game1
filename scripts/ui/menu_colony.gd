@@ -57,6 +57,7 @@ var _camera_y := 0.0
 var _has_frame := false
 var _frame_saved := false
 var _resume := {}
+var _opening_seed := randi()
 
 
 func _ready() -> void:
@@ -67,6 +68,7 @@ func _ready() -> void:
 	_colony.research.learn("electricity")
 	_colony.power_made = 50
 	_resume = _read_frame()
+	_opening_seed = int(_resume.get("opening_seed", _opening_seed))
 	_world_x = _resume.get("x", _world_x)
 	_camera_y = _resume.get("y", _terrain.relief(_world_x))
 	_colony.game_time = _resume.get("time", 0.0)
@@ -210,7 +212,7 @@ func save_frame() -> void:
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file != null:
 		file.store_var({"version": FRAME_VERSION, "x": _world_x, "y": _camera_y, "time": _colony.game_time,
-			"walkers": residents, "lifts": lifts, "opening_layout": OPENING_LAYOUT_VERSION})
+			"walkers": residents, "lifts": lifts, "opening_layout": OPENING_LAYOUT_VERSION, "opening_seed": _opening_seed})
 		file.close()
 		_frame_saved = DirAccess.rename_absolute(temp, FRAME_PATH) == OK
 
@@ -325,8 +327,11 @@ func _walker_stops(key: int) -> Array:
 func _make_walkers(key: int) -> Array[Walker]:
 	var result: Array[Walker] = []
 	var rng := RandomNumberGenerator.new()
-	rng.seed = (key + 317) * 15739
 	var opening := key == MenuTerrain.OPENING_DISTRICT
+	rng.seed = _opening_seed if opening else (key + 317) * 15739
+	var colors: Array[Color] = []
+	if opening:
+		colors = Genetics.starting_palette(rng)
 	var stops := _walker_stops(key)
 	# Старые маршруты могли проходить по убранной шахте. Камера и остальные жители продолжают движение с сохранённого места.
 	var old_opening := key in [MenuTerrain.OPENING_DISTRICT - 1, MenuTerrain.OPENING_DISTRICT] \
@@ -340,7 +345,7 @@ func _make_walkers(key: int) -> Array[Walker]:
 		walker.pause = rng.randf_range(3.0, 7.0)
 		var u := Unit.new()
 		var genes := Genetics.founder(rng)
-		var color := Genetics.bright_color(rng)
+		var color := colors[i] if opening else Genetics.bright_color(rng)
 		genes["color"] = [color, color]
 		genes["eyes"] = [1, 1]
 		u.set_genome(genes)

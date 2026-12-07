@@ -76,6 +76,19 @@ static func basic_color(i: int) -> Color:
 	return Color.from_hsv(BASIC_HUES[posmod(i, BASIC_HUES.size())], 1.0, 1.0)
 
 
+## Палитра для группы: каждый яркий цвет выпадает только один раз.
+static func starting_palette(rng: RandomNumberGenerator) -> Array[Color]:
+	var colors: Array[Color] = []
+	for i in BASIC_HUES.size():
+		colors.append(basic_color(i))
+	for i in range(colors.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var color := colors[i]
+		colors[i] = colors[j]
+		colors[j] = color
+	return colors
+
+
 ## Цвет как характер: эталонные цвета.
 const RED := Color(1, 0, 0)
 const ORANGE := Color(1, 0.5, 0)

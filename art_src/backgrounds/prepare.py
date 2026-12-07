@@ -6,7 +6,7 @@
 ## Запуск: python3 art_src/backgrounds/prepare.py  (нужны Pillow и numpy)
 import os
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', '..', 'assets', 'background')
@@ -116,9 +116,15 @@ def clouds():
     atlas = Image.new('RGBA', (cw * len(CLOUDS), ch), (0, 0, 0, 0))
     for i, (x0, y0, x1, y1) in enumerate(CLOUDS):
         c = src.crop((x0, y0, x1, y1))
-        bb = c.getchannel('A').point(lambda v: 255 if v > 8 else 0).getbbox()
-        c = c.crop(bb)
-        k = min((cw - 8) / c.width, (ch - 6) / c.height)
+        alpha = c.getchannel('A')
+        # В углы рамки может попасть край другого облака. Оставляем силуэт
+        # вокруг центра и его полупрозрачную кромку.
+        body = alpha.point(lambda v: 255 if v > 8 else 0)
+        ImageDraw.floodfill(body, (c.width // 2, c.height // 2), 128)
+        body = body.point(lambda v: 255 if v == 128 else 0)
+        c.putalpha(ImageChops.multiply(alpha, body.filter(ImageFilter.MaxFilter(5))))
+        c = c.crop(body.getbbox())
+        k = min((cw - 16) / c.width, (ch - 6) / c.height)
         c = c.resize((max(1, int(c.width * k)), max(1, int(c.height * k))), Image.LANCZOS)
         atlas.alpha_composite(c, (i * cw + (cw - c.width) // 2, ch - 3 - c.height))
     atlas.save(os.path.join(OUT, 'clouds.png'))

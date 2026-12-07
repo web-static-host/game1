@@ -2426,8 +2426,9 @@ func _scroll_region_at(pos: Vector2) -> String:
 			and _sub_scroll.get_global_rect().has_point(pos) \
 			and _sub_scroll.get_v_scroll_bar().max_value > _sub_scroll.size.y + 1.0:
 		return "sub"
-	if _info_panel.visible and _room_right.visible and _workers_scroll.get_global_rect().has_point(pos) \
-			and _workers_scroll.get_v_scroll_bar().max_value > _workers_scroll.size.y + 1.0:
+	# Обновление карточки заменяет кнопки работников. Дожидаемся отпускания пальца
+	# даже в коротком списке, который не нужно прокручивать.
+	if _info_panel.visible and _room_right.visible and _workers_scroll.get_global_rect().has_point(pos):
 		return "workers"
 	if _info_panel.visible and _scroll.get_global_rect().has_point(pos) \
 			and _scroll.get_v_scroll_bar().max_value > _scroll.size.y + 1.0:
