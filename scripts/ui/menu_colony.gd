@@ -9,11 +9,22 @@ const CAMERA_SPEED := 0.85
 const WORLD_HEIGHT := 29.0
 const FRAME_PATH := "user://menu_frame.dat"
 const FRAME_VERSION := 1
+const OPENING_LAYOUT_VERSION := 1
 const WALKER_FIELDS := ["pos", "anim", "facing", "state", "task", "target", "project_id", "path_i",
 	"carry_key", "carry_amount", "haul_stage", "lift_id", "riding", "lift_board", "lift_exit", "lift_wait", "no_lift_until"]
 
 const CARGOS := [
 	["", "", "wood", ""], ["iron_ore", "", "stone", ""], ["", "", "", ""], ["food", "", "", ""],
+]
+const OPENING_STOPS := [
+	[Vector2i(11, -1), Vector2i(43, -1), Vector2i(48, -1), Vector2i(21, -1)],
+	[Vector2i(37, 8), Vector2i(14, 3), Vector2i(29, 8), Vector2i(39, 8)],
+	[Vector2i(37, 8), Vector2i(28, 8), Vector2i(39, 8), Vector2i(12, 8)],
+	[Vector2i(12, -1), Vector2i(15, 3), Vector2i(30, 8), Vector2i(21, -1)],
+]
+const OPENING_SPAWNS := [Vector2i(25, -1), Vector2i(23, 3), Vector2i(32, 8), Vector2i(19, 1)]
+const OPENING_CARGOS := [
+	["", "wood", "", ""], ["food", "", "food", ""], ["", "food", "", ""], ["", "", "wood", ""],
 ]
 
 class Walker:
@@ -199,7 +210,7 @@ func save_frame() -> void:
 	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file != null:
 		file.store_var({"version": FRAME_VERSION, "x": _world_x, "y": _camera_y, "time": _colony.game_time,
-			"walkers": residents, "lifts": lifts})
+			"walkers": residents, "lifts": lifts, "opening_layout": OPENING_LAYOUT_VERSION})
 		file.close()
 		_frame_saved = DirAccess.rename_absolute(temp, FRAME_PATH) == OK
 
@@ -288,10 +299,9 @@ func _register_buildings() -> void:
 	_colony.pathing.clear_cache()
 
 
-func _make_walkers(key: int) -> Array[Walker]:
-	var result: Array[Walker] = []
-	var rng := RandomNumberGenerator.new()
-	rng.seed = (key + 317) * 15739
+func _walker_stops(key: int) -> Array:
+	if key == MenuTerrain.OPENING_DISTRICT:
+		return OPENING_STOPS
 	var here := key * MenuTerrain.DISTRICT
 	var next := here + MenuTerrain.DISTRICT
 	var stairs := here + _terrain.stairs_x(key)
@@ -304,17 +314,29 @@ func _make_walkers(key: int) -> Array[Walker]:
 	var branch := _terrain.loft_floor(key)
 	if branch == street:
 		branch = side
-	var stops := [
+	return [
 		[Vector2i(stairs - 2, street), Vector2i(next_stairs - 2, next_street), Vector2i(next_stairs + 4, next_gallery), Vector2i(stairs - 3, side)],
 		[Vector2i(stairs - 3, _terrain.deep_floor(key)), Vector2i(next_stairs + 4, next_gallery), Vector2i(next + 11, next_street), Vector2i(here + 11, street)],
 		[Vector2i(here + 11, street), Vector2i(stairs - 3, branch), Vector2i(next_stairs - 3, _terrain.side_floor(key + 1)), Vector2i(next_stairs - 2, next_street)],
 		[Vector2i(stairs - 3, gallery), Vector2i(stairs + 4, gallery), Vector2i(next_stairs - 3, next_gallery), Vector2i(stairs - 3, side)],
 	]
+
+
+func _make_walkers(key: int) -> Array[Walker]:
+	var result: Array[Walker] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = (key + 317) * 15739
+	var opening := key == MenuTerrain.OPENING_DISTRICT
+	var stops := _walker_stops(key)
+	# Старые маршруты могли проходить по убранной шахте. Камера и остальные жители продолжают движение с сохранённого места.
+	var old_opening := key in [MenuTerrain.OPENING_DISTRICT - 1, MenuTerrain.OPENING_DISTRICT] \
+		and int(_resume.get("opening_layout", 0)) != OPENING_LAYOUT_VERSION
+	var saved_walkers: Dictionary = {} if old_opening else _resume.get("walkers", {})
 	for i in stops.size():
 		var walker := Walker.new()
 		walker.stops.assign(stops[i])
-		walker.use_lift = i < 2
-		walker.cargo = CARGOS[i]
+		walker.use_lift = not opening and i < 2
+		walker.cargo = OPENING_CARGOS[i] if opening else CARGOS[i]
 		walker.pause = rng.randf_range(3.0, 7.0)
 		var u := Unit.new()
 		var genes := Genetics.founder(rng)
@@ -326,14 +348,14 @@ func _make_walkers(key: int) -> Array[Walker]:
 		u.lifespan = Unit.LIFESPAN
 		u.anim = rng.randf_range(0.0, 12.0)
 		walker.unit = u
-		var leg := rng.randi_range(0, walker.stops.size() - 1)
-		u.pos = Vector2(walker.stops[leg])
+		var leg := 0 if opening else rng.randi_range(0, walker.stops.size() - 1)
+		u.pos = Vector2(OPENING_SPAWNS[i] if opening else walker.stops[leg])
 		_depart(walker, leg)
-		var step := rng.randi_range(0, u.path.size() - 1)
+		var step := 0 if opening else rng.randi_range(0, u.path.size() - 1)
 		if step > 0:
 			u.pos = Vector2(u.path[step - 1])
 			u.path_i = step
-		var saved: Dictionary = _resume.get("walkers", {}).get(u.id, {})
+		var saved: Dictionary = saved_walkers.get(u.id, {})
 		if not saved.is_empty():
 			for field: String in WALKER_FIELDS:
 				u.set(field, saved["unit"][field])
@@ -406,27 +428,38 @@ func _walk_path(from: Vector2i, to: Vector2i, use_lift := false) -> Array[Vector
 			x += step
 			path.append(Vector2i(x, _terrain.land_y(x) - 1))
 	elif from_district == to_district:
-		if from.y != to.y:
-			var x := _terrain.route_shaft(from_district, from.y, to.y, use_lift)
-			_append_leg(path, from, Vector2i(x, from.y))
-			_append_leg(path, Vector2i(x, from.y), Vector2i(x, to.y))
-			from = Vector2i(x, to.y)
+		from = _append_floor_change(path, from, from_district, to.y, use_lift)
 		_append_leg(path, from, to)
 	else:
 		var gallery_start := _terrain.gallery_floor(from_district)
-		var gallery_end := _terrain.gallery_floor(to_district)
-		var a := _terrain.route_shaft(from_district, from.y, gallery_start, use_lift)
-		var b := _terrain.route_shaft(to_district, gallery_end, to.y, use_lift)
-		_append_leg(path, from, Vector2i(a, from.y))
-		_append_leg(path, Vector2i(a, from.y), Vector2i(a, gallery_start))
-		_append_gallery(path, Vector2i(a, gallery_start), from_district, to_district)
-		_append_leg(path, path[-1], Vector2i(b, gallery_end))
-		_append_leg(path, Vector2i(b, gallery_end), Vector2i(b, to.y))
-		_append_leg(path, Vector2i(b, to.y), to)
+		var start := _append_floor_change(path, from, from_district, gallery_start, use_lift)
+		var end := _append_gallery(path, start, from_district, to_district)
+		_append_leg(path, _append_floor_change(path, end, to_district, to.y, use_lift), to)
 	return path
 
 
-func _append_gallery(path: Array[Vector2i], start: Vector2i, first: int, last: int) -> void:
+func _append_floor_change(path: Array[Vector2i], from: Vector2i, district: int, floor_y: int, use_lift: bool) -> Vector2i:
+	if from.y == floor_y:
+		return from
+	if district != MenuTerrain.OPENING_DISTRICT:
+		return _append_stairs(path, from, _terrain.route_shaft(district, from.y, floor_y, use_lift), floor_y)
+	var dining := MenuTerrain.OPENING_DINING_FLOOR
+	if mini(from.y, floor_y) < dining and maxi(from.y, floor_y) > dining:
+		var first_stairs := MenuTerrain.OPENING_ENTRANCE if from.y < dining else MenuTerrain.OPENING_LOWER_STAIRS
+		from = _append_stairs(path, from, first_stairs, dining)
+	var stairs := MenuTerrain.OPENING_ENTRANCE if mini(from.y, floor_y) < dining else MenuTerrain.OPENING_LOWER_STAIRS
+	return _append_stairs(path, from, stairs, floor_y)
+
+
+static func _append_stairs(path: Array[Vector2i], from: Vector2i, x: int, floor_y: int) -> Vector2i:
+	var landing := Vector2i(x, from.y)
+	var end := Vector2i(x, floor_y)
+	_append_leg(path, from, landing)
+	_append_leg(path, landing, end)
+	return end
+
+
+func _append_gallery(path: Array[Vector2i], start: Vector2i, first: int, last: int) -> Vector2i:
 	var step := signi(last - first)
 	for key in range(first, last, step):
 		var next := key + step
@@ -436,6 +469,7 @@ func _append_gallery(path: Array[Vector2i], start: Vector2i, first: int, last: i
 		_append_leg(path, start, seam)
 		start = Vector2i(x, floor_y)
 		_append_leg(path, seam, start)
+	return start
 
 
 static func _append_leg(path: Array[Vector2i], from: Vector2i, to: Vector2i) -> void:

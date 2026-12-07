@@ -4,6 +4,11 @@ extends WorldGen
 
 const DISTRICT := 52
 const JOINT := 3
+const OPENING_DISTRICT := 0
+const OPENING_ENTRANCE := 19
+const OPENING_LOWER_STAIRS := 25
+const OPENING_DINING_FLOOR := 3
+const OPENING_GALLERY_FLOOR := 8
 const STREET_ROOMS := [RoomType.LAB, RoomType.DINING, RoomType.HOME, RoomType.GRANARY, RoomType.FARM]
 const WORKSHOPS := [RoomType.FORGE, RoomType.GENERATOR, RoomType.KILN, RoomType.HEARTH, RoomType.VENT, RoomType.DEGAS]
 const SIDE_ROOMS := [RoomType.GRANARY, RoomType.FARM, RoomType.LAB, RoomType.STORAGE, RoomType.PUMP, RoomType.DINING]
@@ -36,12 +41,14 @@ func height_of(district: int) -> int:
 
 
 func stairs_x(district: int) -> int:
+	if district == OPENING_DISTRICT:
+		return OPENING_ENTRANCE
 	var options := 6 if _lake_of_segment(district).is_empty() else 3
 	return 18 + _style(district, 85, options)
 
 
 func has_lift(district: int) -> bool:
-	return _style(district, 77, 5) < 2
+	return district != OPENING_DISTRICT and _style(district, 77, 5) < 2
 
 
 func route_shaft(district: int, from_y: int, to_y: int, use_lift: bool) -> int:
@@ -52,10 +59,14 @@ func route_shaft(district: int, from_y: int, to_y: int, use_lift: bool) -> int:
 
 
 func gallery_floor(district: int) -> int:
+	if district == OPENING_DISTRICT:
+		return OPENING_GALLERY_FLOOR
 	return 10 + _style(district, 86, 4)
 
 
 func side_floor(district: int) -> int:
+	if district == OPENING_DISTRICT:
+		return OPENING_DINING_FLOOR
 	return mini(gallery_floor(district) - 4, height_of(district) + 3 + _style(district, 78, 4))
 
 
@@ -127,6 +138,8 @@ func _layout(district: int) -> Array[Array]:
 
 
 func _make_layout(district: int) -> Array[Array]:
+	if district == OPENING_DISTRICT:
+		return _opening_layout()
 	var yard := height_of(district) - 1
 	var side := side_floor(district)
 	var gallery := gallery_floor(district)
@@ -187,6 +200,38 @@ func _make_layout(district: int) -> Array[Array]:
 	var kind := Project.Kind.MINE if not lake.is_empty() or _style(district, 98, 3) == 0 else Project.Kind.TUNNEL
 	layout.append(_passage(x, DISTRICT - x, gallery, kind, mat))
 	return layout
+
+
+func _opening_layout() -> Array[Array]:
+	var street := height_of(OPENING_DISTRICT) - 1
+	var dining := OPENING_DINING_FLOOR
+	var gallery := OPENING_GALLERY_FLOOR
+	var west_gallery := gallery_floor(OPENING_DISTRICT - 1)
+	var lake := lake_water_span(_lake_of_segment(OPENING_DISTRICT))
+	# Обе лестницы соединяет короткий ход возле столовой. Галерея продолжается за мостом.
+	return [
+		_room(8, 6, street, RoomType.HOME, "wood"),
+		_room(18, 6, street, RoomType.HOME, "brick"),
+		_room(21, 3, street - 3, RoomType.HOME, "wood"),
+		_room(7, 3, dining, RoomType.STORAGE, "stone"),
+		_room(10, 9, dining, RoomType.DINING, "wood"),
+		_passage(OPENING_ENTRANCE + 1, OPENING_LOWER_STAIRS - OPENING_ENTRANCE - 1,
+			dining, Project.Kind.TUNNEL, "wood"),
+		_passage(0, JOINT, west_gallery, Project.Kind.TUNNEL, "stone"),
+		_shaft(JOINT, gallery - 2, west_gallery, Project.Kind.TUNNEL, "stone"),
+		_passage(JOINT + 1, 10 - JOINT - 1, gallery, Project.Kind.TUNNEL, "wood"),
+		_room(10, 6, gallery, RoomType.FORGE, "brick"),
+		_passage(16, 6, gallery, Project.Kind.TUNNEL, "stone"),
+		_room(22, 3, gallery, RoomType.HEARTH, "brick"),
+		_room(OPENING_LOWER_STAIRS + 1, 9, gallery, RoomType.FARM, "stone"),
+		_room(35, 6, gallery, RoomType.GRANARY, "wood"),
+		_passage(41, 3, gallery, Project.Kind.TUNNEL, "stone"),
+		_room(44, 6, gallery, RoomType.STORAGE, "brick"),
+		[Rect2i(50, gallery - 1, DISTRICT - 50, 2), Project.Kind.TUNNEL, RoomType.NONE, "wood"],
+		_shaft(OPENING_ENTRANCE, street, dining, Project.Kind.TUNNEL, "wood"),
+		_shaft(OPENING_LOWER_STAIRS, dining - 2, gallery, Project.Kind.TUNNEL, "wood"),
+		[Rect2i(lake.x - 1, street, lake.y - lake.x + 3, 1), Project.Kind.BRIDGE, RoomType.NONE, "wood"],
+	]
 
 
 static func _room(x: int, width: int, floor_y: int, purpose: int, material: String) -> Array:
