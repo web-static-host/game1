@@ -828,6 +828,9 @@ func _draw_probe_rod(p: Project, r: Rect2, alpha: float) -> void:
 ## Лифт: железные направляющие вдоль шахты, трос и кабина (у грузового — с ящиками).
 const LIFT_STEEL := Color(0.55, 0.58, 0.64)
 const LIFT_CAB := Color(0.86, 0.62, 0.22)
+const LIFT_CABLE := Color(0.15, 0.15, 0.17)
+const LIFT_CABLE_WIDTH := 2.0
+const MENU_CABLE_MIN_PIXELS := 2.0
 
 
 func _draw_lift(p: Project, r: Rect2) -> void:
@@ -855,7 +858,12 @@ func _draw_lift_car(p: Project, r: Rect2) -> void:
 			y = r.position.y + (p.lift_pos - p.rect.position.y) * TILE
 		# Кабина — на высоту человека (2 м) над полом клетки, где стоит.
 		var cab := Rect2(r.position.x + 5, y - TILE + 2, r.size.x - 10, TILE * 2 - 2)
-		_c.draw_line(Vector2(r.get_center().x, r.position.y), Vector2(r.get_center().x, cab.position.y), Color(0.15, 0.15, 0.17), 2.0)
+		var anchor := Vector2(r.get_center().x, r.position.y)
+		var hook := Vector2(anchor.x, cab.position.y)
+		if _c == _cabins:
+			_draw_menu_cable(anchor, hook)
+		else:
+			_c.draw_line(anchor, hook, LIFT_CABLE, LIFT_CABLE_WIDTH)
 		_draw_cabin(cab, cab_col, p)
 	else:
 		var x0 := r.position.x
@@ -863,6 +871,38 @@ func _draw_lift_car(p: Project, r: Rect2) -> void:
 			x0 += (p.lift_pos - p.rect.position.x) * TILE
 		var cab := Rect2(x0 - TILE * 0.5 + 2, r.end.y - TILE * 2 - 2, TILE * 2 - 4, TILE * 2)
 		_draw_cabin(cab, cab_col, p)
+
+
+func _draw_menu_cable(anchor: Vector2, hook: Vector2) -> void:
+	var to_pixels := _cabins.get_global_transform_with_canvas()
+	var start := to_pixels * anchor
+	var finish := to_pixels * hook
+	# Два пикселя по ширине гарантируют хотя бы один полностью закрашенный столбец.
+	var half_width := maxf(LIFT_CABLE_WIDTH * to_pixels.x.x, MENU_CABLE_MIN_PIXELS) * 0.5
+	var left := start.x - half_width
+	var right := start.x + half_width
+	var top := minf(start.y, finish.y)
+	var bottom := maxf(start.y, finish.y)
+	var first_row := floorf(top)
+	var last_row := floorf(bottom)
+	var to_local := to_pixels.affine_inverse()
+	for column in range(floori(left), ceili(right)):
+		# Непрозрачность краёв пропорциональна доле пикселя, которую занимает трос.
+		var coverage := minf(right, column + 1.0) - maxf(left, column)
+		if first_row == last_row:
+			_draw_cable_strip(to_local, column, first_row, first_row + 1.0, coverage * (bottom - top))
+			continue
+		_draw_cable_strip(to_local, column, first_row, first_row + 1.0, coverage * (first_row + 1.0 - top))
+		if last_row > first_row + 1.0:
+			_draw_cable_strip(to_local, column, first_row + 1.0, last_row, coverage)
+		if bottom > last_row:
+			_draw_cable_strip(to_local, column, last_row, last_row + 1.0, coverage * (bottom - last_row))
+
+
+func _draw_cable_strip(to_local: Transform2D, column: int, top: float, bottom: float, coverage: float) -> void:
+	var first := to_local * Vector2(column, top)
+	var last := to_local * Vector2(column + 1.0, bottom)
+	_cabins.draw_rect(Rect2(first, last - first), Color(LIFT_CABLE, coverage))
 
 
 func _draw_cabin(cab: Rect2, col: Color, p: Project) -> void:

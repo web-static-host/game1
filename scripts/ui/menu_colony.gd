@@ -6,7 +6,6 @@ const SKY := preload("res://shaders/sky.gdshader")
 const MODEL_PACK := "res://assets/menu/model_sheets.res"
 const TILE := ChunkView.TILE
 const CAMERA_SPEED := 0.85
-const MAX_VIEW_HEIGHT := 504.0
 const WORLD_HEIGHT := 29.0
 const FRAME_PATH := "user://menu_frame.dat"
 const FRAME_VERSION := 1
@@ -67,10 +66,7 @@ func _ready() -> void:
 	_picture = TextureRect.new()
 	_picture.texture = _viewport.get_texture()
 	_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	var resolve := ShaderMaterial.new()
-	resolve.shader = preload("res://shaders/menu_resolve.gdshader")
-	_picture.material = resolve
+	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_picture)
@@ -130,8 +126,8 @@ func _refresh() -> void:
 func _resize_world() -> void:
 	if size.y < 1.0 or size.x < 1.0:
 		return
-	var height := minf(MAX_VIEW_HEIGHT, get_viewport().get_texture().get_height())
-	_viewport.size = Vector2i((size * height / size.y).round()).max(Vector2i.ONE)
+	var pixel_scale := get_viewport().get_stretch_transform().get_scale()
+	_viewport.size = Vector2i((size * pixel_scale).round()).max(Vector2i.ONE)
 	_camera.zoom = Vector2.ONE * (_viewport.size.y / (WORLD_HEIGHT * TILE))
 	_sky.set_shader_parameter("view_w", _view_width())
 	_place_camera()
