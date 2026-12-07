@@ -78,6 +78,8 @@ var _fit_target := RoomType.NONE
 var static_projects: Array[Project] = []
 var _mesh_origin := Vector2i.ZERO
 var _static_next := 0
+var _fixed_lifts: Array[Project] = []
+var _cabins: Node2D
 const STATIC_PREPARE_USEC := 2500
 
 
@@ -85,6 +87,13 @@ func _ready() -> void:
 	if not static_projects.is_empty():
 		_mesh_origin = view.origin
 		_batch.strict = true
+		for p in static_projects:
+			if p.kind == Project.Kind.LIFT:
+				_fixed_lifts.append(p)
+		if not _fixed_lifts.is_empty():
+			_cabins = Node2D.new()
+			_cabins.draw.connect(_draw_fixed_cabins)
+			add_child(_cabins)
 		return
 	if live:
 		return
@@ -133,6 +142,8 @@ func _process(delta: float) -> void:
 
 func _prepare_static() -> void:
 	position = Vector2(_mesh_origin - view.origin) * TILE
+	if _cabins != null:
+		_cabins.queue_redraw()
 	if static_ready():
 		return
 	var started := Time.get_ticks_usec()
@@ -150,6 +161,13 @@ func _prepare_static() -> void:
 
 func static_ready() -> bool:
 	return _static_next == static_projects.size()
+
+
+func _draw_fixed_cabins() -> void:
+	_c = _cabins
+	for p in _fixed_lifts:
+		_draw_lift_car(p, _rect_px(p.rect))
+	_c = self
 
 
 ## Ракета на космодроме была и пропала — значит, улетела: запускаем анимацию старта.
@@ -814,7 +832,6 @@ const LIFT_CAB := Color(0.86, 0.62, 0.22)
 
 func _draw_lift(p: Project, r: Rect2) -> void:
 	var dark := Color(0.2, 0.21, 0.24)
-	var cab_col := Color(0.5, 0.56, 0.62) if p.cargo else LIFT_CAB
 	var rail: Color = LIFT_STEEL if p.bonus() <= 1.0 else (MAT_BEAM[p.material] as Array)[0]
 	if p.lift_vertical():
 		var look := p.material if p.bonus() > 1.0 else "iron"
@@ -823,19 +840,27 @@ func _draw_lift(p: Project, r: Rect2) -> void:
 				continue
 			_c.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), dark, 5.0)
 			_c.draw_line(Vector2(x, r.position.y), Vector2(x, r.end.y), rail, 3.0)
+	else:
+		_c.draw_line(Vector2(r.position.x, r.end.y - 3), Vector2(r.end.x, r.end.y - 3), rail, 4.0)
+		_c.draw_line(Vector2(r.position.x, r.position.y + 4), Vector2(r.end.x, r.position.y + 4), rail, 3.0)
+	if static_projects.is_empty():
+		_draw_lift_car(p, r)
+
+
+func _draw_lift_car(p: Project, r: Rect2) -> void:
+	var cab_col := Color(0.5, 0.56, 0.62) if p.cargo else LIFT_CAB
+	if p.lift_vertical():
 		var y := r.end.y - TILE
 		if p.lift_pos != Project.LIFT_UNSET:
-			y = view.cell_to_local(Vector2i(0, 0)).y + p.lift_pos * TILE
+			y = r.position.y + (p.lift_pos - p.rect.position.y) * TILE
 		# Кабина — на высоту человека (2 м) над полом клетки, где стоит.
 		var cab := Rect2(r.position.x + 5, y - TILE + 2, r.size.x - 10, TILE * 2 - 2)
 		_c.draw_line(Vector2(r.get_center().x, r.position.y), Vector2(r.get_center().x, cab.position.y), Color(0.15, 0.15, 0.17), 2.0)
 		_draw_cabin(cab, cab_col, p)
 	else:
-		_c.draw_line(Vector2(r.position.x, r.end.y - 3), Vector2(r.end.x, r.end.y - 3), rail, 4.0)
-		_c.draw_line(Vector2(r.position.x, r.position.y + 4), Vector2(r.end.x, r.position.y + 4), rail, 3.0)
 		var x0 := r.position.x
 		if p.lift_pos != Project.LIFT_UNSET:
-			x0 = view.cell_to_local(Vector2i(0, 0)).x + p.lift_pos * TILE
+			x0 += (p.lift_pos - p.rect.position.x) * TILE
 		var cab := Rect2(x0 - TILE * 0.5 + 2, r.end.y - TILE * 2 - 2, TILE * 2 - 4, TILE * 2)
 		_draw_cabin(cab, cab_col, p)
 
@@ -3762,19 +3787,20 @@ func _draw_deck(p: Project, r: Rect2, alpha: float, stage := 1.0) -> void:
 	var piling := structure_texture("pier_piling" if pier else "bridge_piling")
 	var deck_top := r.end.y - 5.0
 	var span := TILE * (1.5 if pier else 2.0)
-	var start := _rect_px(p.rect).position.x
+	var full := _rect_px(p.rect)
+	var start := full.position.x
 	var modulate := Color(1.0, 1.0, 1.0, alpha)
 	# Сваи видны до дна. У берега грунт закрывает их нижнюю часть.
 	var x := start + span * 0.5
 	x += maxf(0.0, ceilf((r.position.x - x) / span)) * span
 	while piling != null and x < r.end.x:
-		var cell := view.local_to_cell(Vector2(x, r.end.y))
+		var cell_x := p.rect.position.x + floori((x - start) / TILE)
 		var gen := colony.world.gen
-		var ground := gen.lakebed_y(cell.x, gen.surface_y(cell.x), gen.water_level(cell.x))
-		var previous := gen.lakebed_y(cell.x - 1, gen.surface_y(cell.x - 1), gen.water_level(cell.x - 1))
-		var within := fposmod(x, TILE)
+		var ground := gen.lakebed_y(cell_x, gen.surface_y(cell_x), gen.water_level(cell_x))
+		var previous := gen.lakebed_y(cell_x - 1, gen.surface_y(cell_x - 1), gen.water_level(cell_x - 1))
+		var within := fposmod(x - start, TILE)
 		ground = lerpf(previous, ground, 0.5 + within / TILE) if within < TILE * 0.5 else ground
-		var floor_y := view.cell_to_local(Vector2i.ZERO).y + ground * TILE + 2.0
+		var floor_y := full.position.y + (ground - p.rect.position.y) * TILE + 2.0
 		var reach := maxf(0.0, floor_y - deck_top) * smoothstep(0.0, 0.43, stage)
 		var full_height := TILE * (1.55 if pier else 1.40)
 		var height := minf(reach, full_height)
