@@ -313,8 +313,15 @@ func _draw() -> void:
 func _draw_static(shown: Array[Project], font: Font) -> void:
 	_draw_stockpile(font)
 	for p in colony.projects:
-		if not p.foundation.is_empty() and p.rect.intersects(_vis):
+		var has_foundation := not p.foundation.is_empty()
+		var has_lift_back := p.kind == Project.Kind.LIFT and p.lift_vertical() \
+			and (p.phase == Project.Phase.DONE or p.phase == Project.Phase.EQUIP)
+		if not (has_foundation or has_lift_back) or not p.rect.intersects(_vis):
+			continue
+		if has_foundation:
 			_draw_foundation(p)
+		if has_lift_back:
+			_draw_lift_back(p, _rect_px(p.rect))
 	for p in shown:
 		if p.phase == Project.Phase.DONE or p.phase == Project.Phase.EQUIP:
 			_draw_done(p)
@@ -831,12 +838,37 @@ const LIFT_CAB := Color(0.86, 0.62, 0.22)
 const LIFT_CABLE := Color(0.15, 0.15, 0.17)
 const LIFT_CABLE_WIDTH := 2.0
 const MENU_CABLE_MIN_PIXELS := 2.0
+const LIFT_BACK_COLOR := Color(0.17, 0.19, 0.22)
+const LIFT_PANEL_TINT := Color(0.53, 0.56, 0.61)
+const LIFT_PANEL_HEIGHT := 2 * TILE
+
+
+func _draw_lift_back(p: Project, shaft: Rect2) -> void:
+	var visible := shaft.intersection(_rect_px(_vis)) if static_projects.is_empty() else shaft
+	_c.draw_rect(visible, LIFT_BACK_COLOR)
+	var material := p.material if p.bonus() > 1.0 else "iron"
+	var texture := structure_texture("foundation_" + material)
+	if texture == null:
+		return
+	var source_size := texture.get_size()
+	var tint := LIFT_PANEL_TINT.darkened(0.28) if material == "silver" else LIFT_PANEL_TINT
+	# Панели отсчитываются от верха шахты, поэтому камера не сдвигает их стыки.
+	var first := floori((visible.position.y - shaft.position.y) / LIFT_PANEL_HEIGHT)
+	var end := ceili((visible.end.y - shaft.position.y) / LIFT_PANEL_HEIGHT)
+	for row in range(first, end):
+		var y := shaft.position.y + row * LIFT_PANEL_HEIGHT
+		var height := minf(LIFT_PANEL_HEIGHT, shaft.end.y - y)
+		var panel := Rect2(shaft.position.x + 2.0, y, shaft.size.x - 4.0, height)
+		var source := Rect2(0, 0, source_size.x, source_size.y * height / LIFT_PANEL_HEIGHT)
+		_c.draw_texture_rect_region(texture, panel, source, tint)
 
 
 func _draw_lift(p: Project, r: Rect2) -> void:
 	var dark := Color(0.2, 0.21, 0.24)
 	var rail: Color = LIFT_STEEL if p.bonus() <= 1.0 else (MAT_BEAM[p.material] as Array)[0]
 	if p.lift_vertical():
+		if not static_projects.is_empty():
+			_draw_lift_back(p, r)
 		var look := p.material if p.bonus() > 1.0 else "iron"
 		for x in [r.position.x + 3, r.end.x - 3]:
 			if _sprite_column("rail_" + look, x, r.position.y, r.end.y, 1.0):
