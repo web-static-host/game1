@@ -238,6 +238,8 @@ static var _baked_once := false
 ## Готовы ли тела всех форм и обычное лицо (до этого все гаврики рисованные).
 var is_baked := false
 var material: ShaderMaterial
+## Для меню листы уже сняты. В игровом мире по-прежнему снимаем недостающие варианты.
+var prepared: Resource
 
 var _queue: Array[String] = []
 var _failed := {}
@@ -393,6 +395,13 @@ func _stand_in(key: String) -> String:
 func _ready() -> void:
 	set_process(false)
 	shared = self
+	if prepared != null:
+		material = ShaderMaterial.new()
+		material.shader = preload("res://shaders/model_tint.gdshader")
+		sheets = prepared.get_meta("sheets")
+		status = "готово"
+		is_baked = true
+		return
 	# Без видеокарты (тесты, сервер) рисовать нечем — гаврики остаются рисованными.
 	if DisplayServer.get_name() == "headless":
 		status = "нет видеокарты"
@@ -445,6 +454,8 @@ func _start() -> void:
 
 ## urgent — гаврик на экране: его листы снимаем в первую очередь.
 func _want(key: String, urgent := false) -> void:
+	if prepared != null:
+		return
 	if urgent:
 		var i := _queue.find(key)
 		if i > 0:

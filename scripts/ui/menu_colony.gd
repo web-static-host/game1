@@ -3,31 +3,37 @@ extends Control
 ## Пролёт над отдельным игровым миром. В фоне работают отрисовка мира и обычная ходьба.
 
 const SKY := preload("res://shaders/sky.gdshader")
+const MODEL_PACK := "res://assets/menu/model_sheets.res"
 const TILE := ChunkView.TILE
 const CAMERA_SPEED := 0.85
-const MAX_VIEW_HEIGHT := 576.0
+const MAX_VIEW_HEIGHT := 504.0
 const WORLD_HEIGHT := 23.0
+const STREET := MenuTerrain.STREET_FLOOR
+const UPPER := MenuTerrain.UPPER_FLOOR
+const LOWER := MenuTerrain.LOWER_FLOOR
+
+# Маршруты кольцом между домами, мастерскими и складами. Груз забирают в точке отправления.
+const STOPS := [
+	[Vector2i(16, STREET), Vector2i(48, STREET), Vector2i(55, UPPER), Vector2i(15, UPPER)],
+	[Vector2i(24, LOWER), Vector2i(47, LOWER), Vector2i(54, UPPER), Vector2i(14, UPPER)],
+	[Vector2i(4, STREET), Vector2i(28, STREET), Vector2i(36, UPPER), Vector2i(3, UPPER)],
+	[Vector2i(4, LOWER), Vector2i(23, LOWER), Vector2i(24, UPPER), Vector2i(5, UPPER)],
+]
+const CARGOS := [
+	["", "", "wood", ""], ["iron_ore", "", "stone", ""], ["", "", "", ""], ["food", "", "", ""],
+]
 
 class Walker:
 	var unit: Unit
-	var outward: Array[Vector2i]
-	var homeward: Array[Vector2i]
-	var returning := false
-	var cargo := ""
-
-	func turn() -> void:
-		returning = not returning
-		unit.path = (homeward if returning else outward).duplicate()
-		unit.path_i = 0
-		unit.node_ok_i = -1
-		unit.state = Unit.State.MOVE
-		unit.task = Unit.Task.HAUL if not cargo.is_empty() and not returning else Unit.Task.GOTO
-		unit.haul_stage = 1 if unit.task == Unit.Task.HAUL else 0
-		unit.carry_key = cargo if unit.haul_stage == 1 else ""
-		unit.carry_amount = 1 if unit.haul_stage == 1 else 0
+	var stops: Array[Vector2i] = []
+	var cargo: Array
+	var next_stop := 0
+	var wait := 0.0
+	var pause := 4.0
 
 class District:
 	var buildings: Array[Project]
+	var layer: StructureLayer
 	var walkers: Array[Walker] = []
 
 var _terrain := MenuTerrain.new()
@@ -41,8 +47,6 @@ var _view: WorldView
 var _sky: ShaderMaterial
 var _picture: TextureRect
 var _world_x := 17.0
-var _ground_y := 0.0
-var _render_clock := 0.0
 var _has_frame := false
 
 
@@ -59,6 +63,7 @@ func _ready() -> void:
 	_picture = TextureRect.new()
 	_picture.texture = _viewport.get_texture()
 	_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_picture)
@@ -69,15 +74,14 @@ func _ready() -> void:
 	_camera.make_current()
 	_view = WorldView.new()
 	_viewport.add_child(_view)
-	_view.setup(_world, _colony, _camera, false)
+	_view.setup(_world, _colony, _camera, load(MODEL_PACK), false)
+	_view.chunk_limit = 1
 	_view.fog.hide()
 	_view.fog.set_process(false)
 	_view.light.hide()
 	_view.light.set_process(false)
-	_view.structures._signs.hide()
 	_view.set_season(false, 6.0)
 	_view.fast_load = true
-	_ground_y = _terrain.surface_smooth(_world_x)
 	resized.connect(_resize_world)
 	visibility_changed.connect(_refresh)
 	_resize_world()
@@ -97,6 +101,9 @@ func _make_sky() -> void:
 	_sky.set_shader_parameter("near_hills", preload("res://assets/background/painted/summer/near.webp"))
 	_sky.set_shader_parameter("clouds", preload("res://assets/background/clouds.png"))
 	_sky.set_shader_parameter("world_seed", float(_terrain.world_seed))
+	_sky.set_shader_parameter("alt_top", WORLD_HEIGHT * 0.5)
+	_sky.set_shader_parameter("alt_bottom", -WORLD_HEIGHT * 0.5)
+	_sky.set_shader_parameter("ground_alt", 0.0)
 	backdrop.material = _sky
 	layer.add_child(backdrop)
 
@@ -106,7 +113,7 @@ func _refresh() -> void:
 	set_process(active)
 	_viewport.process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
 	if active:
-		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	else:
 		_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 
@@ -117,6 +124,7 @@ func _resize_world() -> void:
 	var ratio := minf(1.0, MAX_VIEW_HEIGHT / size.y)
 	_viewport.size = Vector2i((size * ratio).round())
 	_camera.zoom = Vector2.ONE * (_viewport.size.y / (WORLD_HEIGHT * TILE))
+	_sky.set_shader_parameter("view_w", _view_width())
 	_place_camera()
 	_stream()
 
@@ -124,35 +132,24 @@ func _resize_world() -> void:
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.1)
 	_world_x += dt * CAMERA_SPEED
-	var surface := _terrain.surface_smooth(_world_x)
-	_ground_y = lerpf(_ground_y, surface, 1.0 - exp(-dt * 2.0))
 	_place_camera()
 	_stream()
 	_colony.game_time += dt
-	for district: District in _districts.values():
-		for walker in district.walkers:
-			var u := walker.unit
-			u.anim += dt
-			if u.state != Unit.State.MOVE:
-				walker.turn()
-			_colony._move(u, dt)
-	_render_clock += delta
-	if _render_clock >= 1.0 / 30.0:
-		_render_clock = fmod(_render_clock, 1.0 / 30.0)
-		_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for key in range(_span.x, _span.y + 1):
+		for walker: Walker in _districts[key].walkers:
+			_tick_walker(walker, dt)
 	if not _has_frame and _view.load_progress() >= 1.0:
+		for district: District in _districts.values():
+			if not district.layer.static_ready():
+				return
 		_has_frame = true
 		_view.fast_load = false
 		_picture.show()
 
 
 func _place_camera() -> void:
-	_camera.position = (Vector2(_world_x, _ground_y) - Vector2(_view.origin)) * TILE
-	_sky.set_shader_parameter("alt_top", -_ground_y + WORLD_HEIGHT * 0.5)
-	_sky.set_shader_parameter("alt_bottom", -_ground_y - WORLD_HEIGHT * 0.5)
-	_sky.set_shader_parameter("ground_alt", -_ground_y)
+	_camera.position = (Vector2(_world_x, 0.0) - Vector2(_view.origin)) * TILE
 	_sky.set_shader_parameter("cam_x", _world_x)
-	_sky.set_shader_parameter("view_w", _view_width())
 
 
 func _view_width() -> float:
@@ -160,33 +157,40 @@ func _view_width() -> float:
 
 
 func _stream() -> void:
-	var margin := _view_width() * 0.5 + 13.0
-	var span := Vector2i(MenuTerrain.district_at(_world_x - margin), MenuTerrain.district_at(_world_x + margin))
+	var half := _view_width() * 0.5
+	# Не выгружаем жителей, пока дальняя точка их маршрута ещё может быть в кадре.
+	var first := MenuTerrain.district_at(_world_x - half - MenuTerrain.DISTRICT - 4.0)
+	var last := MenuTerrain.district_at(_world_x + half + 13.0)
+	var span := Vector2i(first, last)
 	if span == _span:
 		return
 	_span = span
 	for key: int in _districts.keys():
-		if key < span.x or key > span.y:
-			var district: District = _districts[key]
-			for p in district.buildings:
-				_view.structures._lamp_cache.erase(p.id)
-				_view.structures._live._lamp_cache.erase(p.id)
+		if key < first or key > last + 1:
+			_districts[key].layer.queue_free()
 			_districts.erase(key)
-	var opened: Array[int] = []
-	for key in range(span.x, span.y + 1):
+	for key in range(first, last + 2):
 		if not _districts.has(key):
 			var district := District.new()
 			district.buildings = _terrain.buildings(key)
 			for p in district.buildings:
 				p.id = _colony.next_project_id
 				_colony.next_project_id += 1
+			var layer := StructureLayer.new()
+			layer.static_projects = district.buildings
+			layer.view = _view
+			layer.colony = _colony
+			layer.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+			layer.z_index = 5
+			_view.add_child(layer)
+			district.layer = layer
 			_districts[key] = district
-			opened.append(key)
 	_register_buildings()
-	for key in opened:
-		_districts[key].walkers = _make_walkers(key)
 	_colony.units.clear()
-	for district: District in _districts.values():
+	for key in range(first, last + 1):
+		var district: District = _districts[key]
+		if district.walkers.is_empty():
+			district.walkers = _make_walkers(key)
 		for walker in district.walkers:
 			_colony.units.append(walker.unit)
 	_world.evict_outside(_view.visible_chunk_rect().grow(4))
@@ -194,6 +198,7 @@ func _stream() -> void:
 
 func _register_buildings() -> void:
 	_colony.projects.clear()
+	_colony._by_id_n = -1
 	_colony.interior.clear()
 	_colony.room_cells.clear()
 	for district: District in _districts.values():
@@ -207,45 +212,102 @@ func _register_buildings() -> void:
 
 
 func _make_walkers(key: int) -> Array[Walker]:
-	var left := key * MenuTerrain.DISTRICT
-	var y := _terrain.ground(key)
-	var routes := [
-		[Vector2i(8, -1), Vector2i(34, -1), "wood"],
-		[Vector2i(34, -1), Vector2i(12, -1), ""],
-		[Vector2i(14, 4), Vector2i(28, 4), ""],
-		[Vector2i(28, 4), Vector2i(12, 4), "stone"],
-		[Vector2i(15, 9), Vector2i(30, 9), ""],
-		[Vector2i(29, 9), Vector2i(16, 9), "iron_ore"],
-		[Vector2i(16, -1), Vector2i(23, 9), ""],
-	]
 	var result: Array[Walker] = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = (key + 317) * 15739
-	for i in routes.size():
-		var pair: Array = routes[i]
-		var start: Vector2i = Vector2i(left, y) + pair[0]
-		var goal: Vector2i = Vector2i(left, y) + pair[1]
-		var outward := _colony.pathing.timed_path(start, goal, {}, 440)
-		var homeward := _colony.pathing.timed_path(goal, start, {}, 440)
-		if outward.is_empty() or homeward.is_empty():
-			continue
+	for i in STOPS.size():
 		var walker := Walker.new()
+		for point: Vector2i in STOPS[i]:
+			walker.stops.append(Vector2i(key * MenuTerrain.DISTRICT + point.x, point.y))
+		walker.cargo = CARGOS[i]
+		walker.pause = rng.randf_range(3.0, 7.0)
 		var u := Unit.new()
 		var genes := Genetics.founder(rng)
-		var color := Genetics.basic_color(posmod(key + i, 5))
+		var color := Genetics.bright_color(rng)
 		genes["color"] = [color, color]
+		genes["eyes"] = [1, 1]
 		u.set_genome(genes)
 		u.id = _colony.next_unit_id
 		_colony.next_unit_id += 1
 		u.lifespan = Unit.LIFESPAN
+		u.anim = rng.randf_range(0.0, 12.0)
 		walker.unit = u
-		walker.outward = outward
-		walker.homeward = homeward
-		walker.cargo = pair[2]
-		walker.returning = true
-		walker.turn()
-		var index := rng.randi_range(0, outward.size() - 1)
-		u.pos = Vector2(start if index == 0 else outward[index - 1])
-		u.path_i = index
+		var leg := rng.randi_range(0, walker.stops.size() - 1)
+		u.pos = Vector2(walker.stops[leg])
+		_depart(walker, leg)
+		var step := rng.randi_range(0, u.path.size() - 1)
+		if step > 0:
+			u.pos = Vector2(u.path[step - 1])
+			u.path_i = step
 		result.append(walker)
 	return result
+
+
+func _tick_walker(walker: Walker, dt: float) -> void:
+	var u := walker.unit
+	u.anim += dt
+	if u.state == Unit.State.MOVE:
+		_colony._move(u, dt)
+		if u.state == Unit.State.MOVE:
+			return
+		walker.wait = walker.pause
+		_set_activity(u)
+		return
+	walker.wait -= dt
+	if walker.wait <= 0.0:
+		_depart(walker, walker.next_stop)
+
+
+func _set_activity(u: Unit) -> void:
+	u.state = Unit.State.WORK
+	u.carry_key = ""
+	u.carry_amount = 0
+	u.haul_stage = 0
+	u.task = Unit.Task.NONE
+	u.project_id = _colony.interior.get(u.cell(), 0)
+	var room := _colony.project_by_id(u.project_id)
+	if room == null:
+		return
+	match room.purpose:
+		RoomType.FARM:
+			u.task = Unit.Task.FARM
+		RoomType.LAB:
+			u.task = Unit.Task.RESEARCH
+		RoomType.DINING:
+			u.task = Unit.Task.EAT
+		RoomType.HEARTH, RoomType.FORGE, RoomType.GENERATOR, RoomType.KILN:
+			u.task = Unit.Task.CRAFT
+
+
+func _depart(walker: Walker, stop: int) -> void:
+	var u := walker.unit
+	walker.next_stop = (stop + 1) % walker.stops.size()
+	u.path = _walk_path(u.cell(), walker.stops[walker.next_stop])
+	u.path_i = 0
+	u.node_ok_i = -1
+	u.state = Unit.State.MOVE
+	u.project_id = 0
+	u.carry_key = walker.cargo[stop]
+	u.haul_stage = 0 if u.carry_key.is_empty() else 1
+	u.carry_amount = u.haul_stage
+	u.task = Unit.Task.HAUL if u.haul_stage == 1 else Unit.Task.GOTO
+
+
+static func _walk_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var path: Array[Vector2i] = []
+	if from.y != to.y:
+		# Ближайшая к середине маршрута лестница: внутри длинного перехода обычно уже по пути.
+		var middle := (from.x + to.x) * 0.5
+		var stairs := roundi((middle - MenuTerrain.SHAFT) / MenuTerrain.DISTRICT) * MenuTerrain.DISTRICT + MenuTerrain.SHAFT
+		_append_leg(path, from, Vector2i(stairs, from.y))
+		_append_leg(path, Vector2i(stairs, from.y), Vector2i(stairs, to.y))
+		from = Vector2i(stairs, to.y)
+	_append_leg(path, from, to)
+	return path
+
+
+static func _append_leg(path: Array[Vector2i], from: Vector2i, to: Vector2i) -> void:
+	var step := (to - from).sign()
+	while from != to:
+		from += step
+		path.append(from)

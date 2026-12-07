@@ -13,6 +13,8 @@ const GEN_BUDGET_USEC := 6000
 ## Пока виден экран загрузки — куски строятся без оглядки на плавность (кадр всё равно закрыт).
 const LOAD_BUDGET_USEC := 60000
 var fast_load := false
+## Фон меню подгружает чанки заранее, по одному за кадр.
+var chunk_limit := 0
 
 var world: WorldData
 var colony: Colony
@@ -28,7 +30,7 @@ var origin := Vector2i.ZERO
 var _views := {}
 
 
-func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D, with_models := true) -> void:
+func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D, model_pack: Resource = null, dynamic_structures := true) -> void:
 	world = p_world
 	colony = p_colony
 	camera = p_camera
@@ -37,15 +39,16 @@ func setup(p_world: WorldData, p_colony: Colony, p_camera: Camera2D, with_models
 	_young_trees.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_young_trees.draw.connect(_draw_young_trees)
 	add_child(_young_trees)
-	structures = StructureLayer.new()
-	structures.view = self
-	structures.colony = colony
-	structures.z_index = 5
-	# Картинки комнат рендерятся крупнее и уменьшаются — со сглаживанием.
-	structures.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	add_child(structures)
+	if dynamic_structures:
+		structures = StructureLayer.new()
+		structures.view = self
+		structures.colony = colony
+		structures.z_index = 5
+		# Картинки комнат рендерятся крупнее и уменьшаются — со сглаживанием.
+		structures.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		add_child(structures)
 	units_layer = UnitLayer.new()
-	units_layer.with_models = with_models
+	units_layer.model_pack = model_pack
 	units_layer.view = self
 	units_layer.colony = colony
 	units_layer.z_index = 10
@@ -166,6 +169,8 @@ func _update_chunks() -> void:
 				missing.append(key)
 	missing.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return (a - center).length_squared() < (b - center).length_squared())
+	if not fast_load and chunk_limit > 0 and missing.size() > chunk_limit:
+		missing.resize(chunk_limit)
 	var start := Time.get_ticks_usec()
 	for key in missing:
 		if Time.get_ticks_usec() - start > (LOAD_BUDGET_USEC if fast_load else GEN_BUDGET_USEC) and not _views.is_empty():

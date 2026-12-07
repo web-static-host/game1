@@ -74,9 +74,18 @@ const FIT_WINDOWS := [Vector2(0.13, 0.39), Vector2(0.37, 0.57), Vector2(0.53, 0.
 var _fit_progress := -1.0
 var _fit_room := Rect2()
 var _fit_target := RoomType.NONE
+## Постоянная геометрия участка меню. Мебель сохраняет положение при движении камеры.
+var static_projects: Array[Project] = []
+var _mesh_origin := Vector2i.ZERO
+var _static_next := 0
+const STATIC_PREPARE_USEC := 2500
 
 
 func _ready() -> void:
+	if not static_projects.is_empty():
+		_mesh_origin = view.origin
+		_batch.strict = true
+		return
 	if live:
 		return
 	_live = StructureLayer.new()
@@ -92,6 +101,9 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if not static_projects.is_empty():
+		_prepare_static()
+		return
 	if live:
 		var parent := get_parent() as StructureLayer
 		colony = parent.colony
@@ -117,6 +129,27 @@ func _process(delta: float) -> void:
 		queue_redraw()
 	if _signs != null:
 		_signs.queue_redraw()
+
+
+func _prepare_static() -> void:
+	position = Vector2(_mesh_origin - view.origin) * TILE
+	if static_ready():
+		return
+	var started := Time.get_ticks_usec()
+	_c = _batch
+	while _static_next < static_projects.size():
+		_draw_done(static_projects[_static_next])
+		_static_next += 1
+		if not view.fast_load and Time.get_ticks_usec() - started >= STATIC_PREPARE_USEC:
+			break
+	_c = self
+	if static_ready():
+		_meshes = _batch.build()
+		queue_redraw()
+
+
+func static_ready() -> bool:
+	return _static_next == static_projects.size()
 
 
 ## Ракета на космодроме была и пропала — значит, улетела: запускаем анимацию старта.
@@ -228,11 +261,15 @@ func _vis_rect() -> Rect2i:
 
 
 func _rect_px(r: Rect2i) -> Rect2:
-	return Rect2(view.cell_to_local(r.position), Vector2(r.size) * TILE)
+	var origin := view.origin if static_projects.is_empty() else _mesh_origin
+	return Rect2(Vector2(r.position - origin) * TILE, Vector2(r.size) * TILE)
 
 
 func _draw() -> void:
 	if colony == null:
+		return
+	if not static_projects.is_empty():
+		_batch.render(self, _meshes)
 		return
 	var font := ThemeDB.fallback_font
 	_vis = _vis_rect()
@@ -2973,7 +3010,7 @@ func _draw_teleport_pedestal(p: Project, r: Rect2, c: Vector2, linked: bool, alp
 
 func _draw_furniture(p: Project, r: Rect2, purpose: int, alpha: float) -> void:
 	var floor_y := r.end.y - 6
-	var x0 := view.cell_to_local(Vector2i(RoomType.floor_start(p), 0)).x
+	var x0 := r.position.x + (RoomType.floor_start(p) - p.rect.position.x) * TILE
 	if purpose == RoomType.SHIP:
 		_draw_ship(p, r, alpha)
 		return
