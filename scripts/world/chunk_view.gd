@@ -84,6 +84,9 @@ var _soil_parts: Array[MeshInstance2D] = [null, null, null, null]
 var _surface_rocks: Array
 var streamed := false
 var _pending_parts := 0
+var lake_material: ShaderMaterial
+var _preparing_part := -1
+var _preparing_column := 0
 
 
 func setup(p_world: WorldData, p_chunk: ChunkData, stream_mesh := false) -> void:
@@ -236,6 +239,7 @@ func _terrain_color(lx: int, ly: int, m: int, v: float) -> Color:
 func redraw_all() -> void:
 	if streamed:
 		_pending_parts = 15
+		_preparing_part = -1
 		return
 	for n in _parts:
 		n.queue_redraw()
@@ -245,6 +249,8 @@ func redraw_all() -> void:
 func redraw_part(i: int) -> void:
 	if streamed:
 		_pending_parts |= 1 << i
+		if _preparing_part == i:
+			_preparing_part = -1
 		return
 	_parts[i].queue_redraw()
 
@@ -253,26 +259,44 @@ func mesh_ready() -> bool:
 	return _pending_parts == 0
 
 
-func prepare_part() -> void:
-	for i in _parts.size():
-		if _pending_parts & (1 << i):
-			_build_part(i)
-			_pending_parts &= ~(1 << i)
-			_parts[i].queue_redraw()
-			return
+func prepare_part(deadline: int) -> void:
+	if _preparing_part < 0:
+		for i in _parts.size():
+			if _pending_parts & (1 << i):
+				_preparing_part = i
+				_preparing_column = 0
+				_start_part(i)
+				break
+	var part := _preparing_part
+	_b = _part_b[part]
+	while _preparing_column < PART and Time.get_ticks_usec() < deadline:
+		_draw_cells((part & 1) * PART + _preparing_column, (part >> 1) * PART, 1)
+		_preparing_column += 1
+	if _preparing_column == PART and Time.get_ticks_usec() < deadline:
+		_finish_part(part)
+		_preparing_part = -1
+		_pending_parts &= ~(1 << part)
+		_parts[part].queue_redraw()
 
 
 func _build_part(i: int) -> void:
+	_start_part(i)
+	_draw_cells((i & 1) * PART, (i >> 1) * PART)
+	_finish_part(i)
+
+
+func _start_part(i: int) -> void:
 	_b = _part_b[i]
 	_b.clear()
 	_b.ground_textures = _ground_textures
 	_b.ground_modulate = Color(1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0 / ROCK_MEAN, 1.0)
-	_b.layer = 0
-	_draw_cells((i & 1) * PART, (i >> 1) * PART)
+
+
+func _finish_part(i: int) -> void:
 	# Сетки держим, пока четверть не перерисуют: без ссылки они освободятся до отрисовки.
 	_part_meshes[i] = _b.build()
 	var meshes: Array = _part_meshes[i]
-	_draw_ground_mesh(meshes, _lake_parts, i, LAKE_LAYER, _lake_shader)
+	_draw_ground_mesh(meshes, _lake_parts, i, LAKE_LAYER, _water_material)
 	_draw_ground_mesh(meshes, _soil_parts, i, SOIL_LAYER, _soil_shader)
 
 
@@ -297,12 +321,13 @@ func _draw_ground_mesh(meshes: Array, parts: Array[MeshInstance2D], i: int, laye
 	part.mesh = meshes.pop_front()[0]
 
 
-func _draw_cells(lx0: int, ly0: int) -> void:
+func _draw_cells(lx0: int, ly0: int, columns := PART) -> void:
+	_b.layer = 0
 	var gen := world.gen
 	var has_plants: bool = gen.planet["plants"]
 	var x0 := chunk.cx * SIZE
 	var y0 := chunk.cy * SIZE
-	for lx in range(lx0, lx0 + PART):
+	for lx in range(lx0, lx0 + columns):
 		var x := x0 + lx
 		var surf := gen.surface_y(x)
 		var water_level := gen.water_level(x)
@@ -366,7 +391,7 @@ func _draw_cells(lx0: int, ly0: int) -> void:
 			_draw_solid_cell(lx, ly, r, m, v, x, y, surf)
 	# Деревья и валуны — после рельефа, чтобы рисоваться поверх.
 	_b.layer = 1
-	for lx in range(lx0, lx0 + PART):
+	for lx in range(lx0, lx0 + columns):
 		var x := x0 + lx
 		var base := gen.surface_y(x) - 1
 		if base < y0 + ly0 or base >= y0 + ly0 + PART:
@@ -1020,6 +1045,10 @@ static func _lake_shader() -> ShaderMaterial:
 		for name in ["ripples", "deep_ripples", "ice", "foam"]:
 			_lake_material.set_shader_parameter(name, _load("res://assets/ground/water/%s.png" % name))
 	return _lake_material
+
+
+func _water_material() -> ShaderMaterial:
+	return _lake_shader() if lake_material == null else lake_material
 
 
 func _draw_water(lx: int, ly: int, x: int, y: int, level: int) -> void:

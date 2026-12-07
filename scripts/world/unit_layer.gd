@@ -69,6 +69,7 @@ var _models: ModelSprites
 var _spread := {}
 var _spread_to := {}
 var _spread_face := {}
+var _restored_gait := {}
 const SPREAD_SPEED := TILE * 1.6
 ## Ждущие лифт — очередью от шахты (а не толпой в одной точке), едущие — рядом в кабине:
 ## id -> сдвиг (пиксели) и куда смотрит.
@@ -94,6 +95,9 @@ class CreatureSprite:
 	var _walk_x := 0.0
 	var _walk_face := 0.0
 	var _walk_phase := 0.0
+	var _foot := Vector2.ZERO
+	var _lift_x := NAN
+	var _lift_sliding := false
 
 	func walk_frame(x: float, face: float, stride: float) -> int:
 		var travel := (x - _walk_x) * face
@@ -183,15 +187,40 @@ func _process(delta: float) -> void:
 			node = CreatureSprite.new()
 			node.looks = Genetics.looks(u.genome) if not u.genome.is_empty() else {}
 			node.looks["_gen"] = u.genome
+			if _restored_gait.has(u.id):
+				var saved: Dictionary = _restored_gait[u.id]
+				var gait: Array = saved["gait"]
+				node._walk_x = gait[0]
+				node._walk_face = gait[1]
+				node._walk_phase = gait[2]
+				node._lift_x = saved.get("lift_x", NAN)
+				node._lift_sliding = saved.get("lift_sliding", false)
+				_restored_gait.erase(u.id)
 			add_child(node)
 			move_child(_overlay, -1)
 			_nodes[u.id] = node
-		_place(u, node)
+		_place(u, node, delta)
 	for id in _nodes.keys():
 		if not alive.has(id):
 			_nodes[id].queue_free()
 			_nodes.erase(id)
 	_overlay.queue_redraw()
+
+
+func capture_menu_pose(id: int) -> Dictionary:
+	var node: CreatureSprite = _nodes.get(id)
+	if node == null:
+		return {}
+	return {"gait": [node._walk_x, node._walk_face, node._walk_phase],
+		"spread": _spread.get(id, 0.0), "face": _spread_face.get(id, 0.0),
+		"lift_x": node._lift_x, "lift_sliding": node._lift_sliding}
+
+
+func restore_menu_pose(id: int, state: Dictionary) -> void:
+	if not state.is_empty():
+		_restored_gait[id] = state
+		_spread[id] = state["spread"]
+		_spread_face[id] = state["face"]
 
 
 ## Кто стоит на месте (работает, ест, греется, ждёт) — его можно отодвинуть от соседа.
@@ -366,8 +395,18 @@ func _scale(u: Unit) -> float:
 	return lerpf(0.5, 0.9, u.growth()) if u.child else 1.0
 
 
-func _place(u: Unit, node: CreatureSprite) -> void:
+func _place(u: Unit, node: CreatureSprite, delta: float) -> void:
 	var foot := foot_of(u)
+	if model_pack != null:
+		var world_x := foot.x + view.origin.x * TILE
+		var lift_x := world_x
+		if (u.lift_id != 0 or node._lift_sliding) and is_finite(node._lift_x):
+			# Переход на место в кабине или в очереди остаётся видимым шагом.
+			lift_x = move_toward(node._lift_x, world_x, TILE * 4.5 * minf(delta, 0.1))
+		foot.x += lift_x - world_x
+		node._lift_x = lift_x
+		node._lift_sliding = u.lift_id != 0 or not is_equal_approx(lift_x, world_x)
+	node._foot = foot
 	var sc := _scale(u)
 	var pose := _pose(u)
 	var face := _facing(u)
@@ -510,7 +549,7 @@ func _draw_overlay() -> void:
 		var node: CreatureSprite = _nodes.get(u.id)
 		if node == null:
 			continue
-		var foot := foot_of(u)
+		var foot := node._foot
 		var sc := _scale(u)
 		var h := CreatureArt.height_of(BODY_W, node.looks) * sc
 		var pose := ModelSprites.base_pose(node.pose)
@@ -566,7 +605,8 @@ func _draw_overlay() -> void:
 
 ## Кнопка вызова у шахты, где ждут кабину: стрелка куда ехать, мигает.
 func _draw_lift_calls() -> void:
-	var lit := int(Time.get_ticks_msec() / 500) % 2 == 0
+	var t := Time.get_ticks_msec() / 1000.0 if model_pack == null else colony.game_time
+	var lit := int(t * 2.0) % 2 == 0
 	for c in _lift_calls:
 		var board: Vector2i = c[0]
 		var side: float = c[1]

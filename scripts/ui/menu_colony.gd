@@ -8,6 +8,10 @@ const TILE := ChunkView.TILE
 const CAMERA_SPEED := 0.85
 const MAX_VIEW_HEIGHT := 504.0
 const WORLD_HEIGHT := 29.0
+const FRAME_PATH := "user://menu_frame.dat"
+const FRAME_VERSION := 1
+const WALKER_FIELDS := ["pos", "anim", "facing", "state", "task", "target", "project_id", "path_i",
+	"carry_key", "carry_amount", "haul_stage", "lift_id", "riding", "lift_board", "lift_exit", "lift_wait", "no_lift_until"]
 
 const CARGOS := [
 	["", "", "wood", ""], ["iron_ore", "", "stone", ""], ["", "", "", ""], ["food", "", "", ""],
@@ -36,10 +40,13 @@ var _viewport: SubViewport
 var _camera: Camera2D
 var _view: WorldView
 var _sky: ShaderMaterial
+var _water: ShaderMaterial
 var _picture: TextureRect
 var _world_x := 30.0
 var _camera_y := 0.0
 var _has_frame := false
+var _frame_saved := false
+var _resume := {}
 
 
 func _ready() -> void:
@@ -49,7 +56,10 @@ func _ready() -> void:
 	ChunkView.ice_crust = 0.0
 	_colony.research.learn("electricity")
 	_colony.power_made = 50
-	_camera_y = _terrain.relief(_world_x)
+	_resume = _read_frame()
+	_world_x = _resume.get("x", _world_x)
+	_camera_y = _resume.get("y", _terrain.relief(_world_x))
+	_colony.game_time = _resume.get("time", 0.0)
 	_viewport = SubViewport.new()
 	_viewport.world_2d = World2D.new()
 	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -58,6 +68,9 @@ func _ready() -> void:
 	_picture.texture = _viewport.get_texture()
 	_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var resolve := ShaderMaterial.new()
+	resolve.shader = preload("res://shaders/menu_resolve.gdshader")
+	_picture.material = resolve
 	_picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_picture)
@@ -67,9 +80,13 @@ func _ready() -> void:
 	_viewport.add_child(_camera)
 	_camera.make_current()
 	_view = WorldView.new()
+	_view.origin = WorldData.chunk_of(floori(_world_x), floori(_camera_y)) * ChunkData.SIZE
 	_viewport.add_child(_view)
 	_view.setup(_world, _colony, _camera, load(MODEL_PACK), false)
 	_view.stream_meshes = true
+	_water = ChunkView._lake_shader().duplicate()
+	_view.lake_material = _water
+	_view.units_layer.set_process(false)
 	_view.fog.hide()
 	_view.fog.set_process(false)
 	_view.light.hide()
@@ -77,6 +94,7 @@ func _ready() -> void:
 	_view.set_season(false, 6.0)
 	_view.fast_load = true
 	resized.connect(_resize_world)
+	get_viewport().size_changed.connect(_resize_world)
 	visibility_changed.connect(_refresh)
 	_resize_world()
 	_refresh()
@@ -112,8 +130,8 @@ func _refresh() -> void:
 func _resize_world() -> void:
 	if size.y < 1.0 or size.x < 1.0:
 		return
-	var ratio := minf(1.0, MAX_VIEW_HEIGHT / size.y)
-	_viewport.size = Vector2i((size * ratio).round())
+	var height := minf(MAX_VIEW_HEIGHT, get_viewport().get_texture().get_height())
+	_viewport.size = Vector2i((size * height / size.y).round()).max(Vector2i.ONE)
 	_camera.zoom = Vector2.ONE * (_viewport.size.y / (WORLD_HEIGHT * TILE))
 	_sky.set_shader_parameter("view_w", _view_width())
 	_place_camera()
@@ -121,23 +139,29 @@ func _resize_world() -> void:
 
 
 func _process(delta: float) -> void:
-	var dt := minf(delta, 0.1)
-	_world_x += dt * CAMERA_SPEED
-	_camera_y = lerpf(_camera_y, _terrain.relief(_world_x), 1.0 - exp(-dt * 1.8))
-	_place_camera()
-	_stream()
-	_colony.game_time += dt
-	for key in range(_span.x, _span.y + 1):
-		for walker: Walker in _districts[key].walkers:
-			_tick_walker(walker, dt)
-	_colony._lifts_tick(dt)
-	if not _has_frame and _view.load_progress() >= 1.0:
+	if not _has_frame:
+		if _view.load_progress() < 1.0:
+			return
 		for district: District in _districts.values():
 			if not district.layer.static_ready():
 				return
 		_has_frame = true
 		_view.fast_load = false
+		_view.units_layer._process(0.0)
+		_view.units_layer.set_process(true)
 		_picture.show()
+		return
+	_frame_saved = false
+	var dt := minf(delta, 0.1)
+	_world_x += dt * CAMERA_SPEED
+	_camera_y = lerpf(_camera_y, _terrain.relief(_world_x), 1.0 - exp(-dt * 1.8))
+	_colony.game_time += dt
+	_place_camera()
+	_stream()
+	for key in range(_span.x, _span.y + 1):
+		for walker: Walker in _districts[key].walkers:
+			_tick_walker(walker, dt)
+	_colony._lifts_tick(dt)
 
 
 func _place_camera() -> void:
@@ -146,6 +170,58 @@ func _place_camera() -> void:
 	_sky.set_shader_parameter("alt_bottom", -_camera_y - WORLD_HEIGHT * 0.5)
 	_sky.set_shader_parameter("ground_alt", -_camera_y)
 	_sky.set_shader_parameter("cam_x", _world_x)
+	_sky.set_shader_parameter("animation_clock", _colony.game_time)
+	_water.set_shader_parameter("animation_clock", _colony.game_time)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_frame()
+
+
+func _exit_tree() -> void:
+	save_frame()
+
+
+func save_frame() -> void:
+	if not _has_frame or _frame_saved:
+		return
+	var residents := {}
+	var lifts := {}
+	for district: District in _districts.values():
+		for p in district.buildings:
+			if p.kind == Project.Kind.LIFT:
+				lifts[p.id] = [p.lift_pos, p.lift_dir, p.lift_dwell]
+		for walker in district.walkers:
+			var unit := walker.unit
+			var state := {"path": unit.path}
+			for field: String in WALKER_FIELDS:
+				state[field] = unit.get(field)
+			var pose := _view.units_layer.capture_menu_pose(unit.id) if is_instance_valid(_view) and is_instance_valid(_view.units_layer) else {}
+			residents[unit.id] = {"unit": state, "index": walker.next_stop, "wait": walker.wait, "pose": pose}
+	var temp := FRAME_PATH + ".tmp"
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file != null:
+		file.store_var({"version": FRAME_VERSION, "x": _world_x, "y": _camera_y, "time": _colony.game_time,
+			"walkers": residents, "lifts": lifts})
+		file.close()
+		_frame_saved = DirAccess.rename_absolute(temp, FRAME_PATH) == OK
+
+
+static func _read_frame() -> Dictionary:
+	var file := FileAccess.open(FRAME_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var state = file.get_var()
+	if not (state is Dictionary and state.get("version") == FRAME_VERSION):
+		return {}
+	if not is_finite(float(state.get("x", NAN))) or not is_finite(float(state.get("y", NAN))):
+		return {}
+	return state
+
+
+static func _district_id(key: int) -> int:
+	return 2 * key if key >= 0 else -2 * key - 1
 
 
 func _view_width() -> float:
@@ -169,9 +245,14 @@ func _stream() -> void:
 		if not _districts.has(key):
 			var district := District.new()
 			district.buildings = _terrain.buildings(key)
-			for p in district.buildings:
-				p.id = _colony.next_project_id
-				_colony.next_project_id += 1
+			for i in district.buildings.size():
+				var p := district.buildings[i]
+				p.id = _district_id(key) * 64 + i + 1
+				var saved: Array = _resume.get("lifts", {}).get(p.id, [])
+				if not saved.is_empty():
+					p.lift_pos = saved[0]
+					p.lift_dir = saved[1]
+					p.lift_dwell = saved[2]
 			var layer := StructureLayer.new()
 			layer.static_projects = district.buildings
 			layer.view = _view
@@ -191,6 +272,7 @@ func _stream() -> void:
 			_colony.units.append(walker.unit)
 	_world.evict_outside(_view.visible_chunk_rect().grow(4))
 	_terrain.trim_layouts(first - 5, last + 5)
+	_resume.clear()
 
 
 func _register_buildings() -> void:
@@ -244,8 +326,7 @@ func _make_walkers(key: int) -> Array[Walker]:
 		genes["color"] = [color, color]
 		genes["eyes"] = [1, 1]
 		u.set_genome(genes)
-		u.id = _colony.next_unit_id
-		_colony.next_unit_id += 1
+		u.id = _district_id(key) * stops.size() + i + 1
 		u.lifespan = Unit.LIFESPAN
 		u.anim = rng.randf_range(0.0, 12.0)
 		walker.unit = u
@@ -256,6 +337,14 @@ func _make_walkers(key: int) -> Array[Walker]:
 		if step > 0:
 			u.pos = Vector2(u.path[step - 1])
 			u.path_i = step
+		var saved: Dictionary = _resume.get("walkers", {}).get(u.id, {})
+		if not saved.is_empty():
+			for field: String in WALKER_FIELDS:
+				u.set(field, saved["unit"][field])
+			u.path.assign(saved["unit"]["path"])
+			walker.next_stop = saved["index"]
+			walker.wait = saved["wait"]
+			_view.units_layer.restore_menu_pose(u.id, saved["pose"])
 		result.append(walker)
 	return result
 

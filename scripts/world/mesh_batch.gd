@@ -260,16 +260,32 @@ func build() -> Array:
 		groups.sort_custom(func(a: Array, b: Array) -> bool: return int(a[4]) < int(b[4]))
 	var out := []
 	for g in groups:
-		var v: PackedVector2Array = g[0]
-		if v.is_empty():
-			continue
-		var arrays := []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = v
-		arrays[Mesh.ARRAY_COLOR] = g[1]
-		arrays[Mesh.ARRAY_TEX_UV] = g[2]
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		var modulate := ground_modulate if ground_textures.has(g[3]) else Color.WHITE
-		out.append([mesh, g[3], modulate, int(g[4])])
+		_append_mesh(out, g)
 	return out
+
+
+## В строгом порядке сетки уже отсортированы. Готовим мебель порциями перед появлением в кадре.
+func build_ordered_until(out: Array, first: int, deadline: int) -> int:
+	while first < _order.size() and Time.get_ticks_usec() < deadline:
+		_append_mesh(out, _order[first])
+		first += 1
+	return first
+
+
+func group_count() -> int:
+	return _order.size()
+
+
+func _append_mesh(out: Array, group: Array) -> void:
+	var vertices: PackedVector2Array = group[0]
+	if vertices.is_empty():
+		return
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_COLOR] = group[1]
+	arrays[Mesh.ARRAY_TEX_UV] = group[2]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var modulate := ground_modulate if ground_textures.has(group[3]) else Color.WHITE
+	out.append([mesh, group[3], modulate, int(group[4])])

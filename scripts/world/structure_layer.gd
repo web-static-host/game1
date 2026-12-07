@@ -79,9 +79,9 @@ var _fit_target := RoomType.NONE
 var static_projects: Array[Project] = []
 var _mesh_origin := Vector2i.ZERO
 var _static_next := 0
+var _static_mesh_next := 0
 var _fixed_lifts: Array[Project] = []
 var _cabins: Node2D
-const STATIC_PREPARE_USEC := 2500
 
 
 func _ready() -> void:
@@ -147,21 +147,20 @@ func _prepare_static() -> void:
 		_cabins.queue_redraw()
 	if static_ready():
 		return
-	var started := Time.get_ticks_usec()
+	var deadline := view.preparation_deadline
 	_c = _batch
-	while _static_next < static_projects.size():
+	while _static_next < static_projects.size() and Time.get_ticks_usec() < deadline:
 		_draw_done(static_projects[_static_next])
 		_static_next += 1
-		if not view.fast_load and Time.get_ticks_usec() - started >= STATIC_PREPARE_USEC:
-			break
 	_c = self
+	if _static_next == static_projects.size():
+		_static_mesh_next = _batch.build_ordered_until(_meshes, _static_mesh_next, deadline)
 	if static_ready():
-		_meshes = _batch.build()
 		queue_redraw()
 
 
 func static_ready() -> bool:
-	return _static_next == static_projects.size()
+	return _static_next == static_projects.size() and _static_mesh_next == _batch.group_count()
 
 
 func _draw_fixed_cabins() -> void:
@@ -1763,8 +1762,8 @@ func _anim(name: String) -> Texture2D:
 
 
 ## Время для анимации мебели, с.
-static func _anim_t() -> float:
-	return Time.get_ticks_msec() / 1000.0
+func _anim_t() -> float:
+	return Time.get_ticks_msec() / 1000.0 if static_projects.is_empty() else 0.0
 
 
 ## Деталь name, повёрнутая на angle вокруг своей оси; ось — в точке at, масштаб sc (1 — 128 px/м).

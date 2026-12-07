@@ -2505,7 +2505,6 @@ func _passenger_tick(p: Project, dt: float) -> bool:
 	var cap := lift_cap(p)
 	var here := roundi(p.lift_pos)
 	if absf(p.lift_pos - here) < 0.05:
-		p.lift_pos = float(here)
 		var stopped := false
 		for u in riders.duplicate():
 			if _lift_axis(p, u.path[u.lift_exit]) == here:
@@ -2519,6 +2518,8 @@ func _passenger_tick(p: Project, dt: float) -> bool:
 				waiting.erase(u)
 				riders.append(u)
 				stopped = true
+		if stopped or p.lift_dwell > 0.0:
+			p.lift_pos = float(here)
 		# Кто уже идёт к этой остановке — кабина его ждёт (недолго и если есть место).
 		if (stopped or p.lift_dwell > 0.0) and riders.size() < cap and p.lift_dwell < LIFT_WAIT and _approaching(p, here):
 			p.lift_dwell += dt

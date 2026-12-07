@@ -290,6 +290,7 @@ func _play(wid: String, sid: String, offline: bool) -> void:
 	var pic := LoadingScreen.pick_picture()
 	Worlds.launch = {"world": wid, "save": sid, "offline": offline, "picture": pic}
 	Worlds.touch(wid)
+	_showcase.save_frame()
 	_showcase.hide()
 	# Экран загрузки — сразу: мир читается и строится несколько секунд (кадр, чтобы он успел
 	# показаться); в игре тот же экран держится, пока мир не догрузится.

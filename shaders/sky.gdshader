@@ -26,6 +26,7 @@ uniform float daylight = 1.0;
 uniform float ground_alt = 0.0;
 uniform float cam_x = 0.0;
 uniform float view_w = 60.0;
+uniform float animation_clock = -1.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -119,7 +120,8 @@ void fragment() {
 	float haze = planetary_sky ? 0.2 : 1.0;
 	c = paint_layer(mountains, next_mountains, geo_mountains, cam_x * 0.15 + x, above, 1.0, haze * 0.12, sky, c, cover);
 	if (!planetary_sky) {
-		vec4 cloud = drifting_cloud(cam_x * 0.1 + x + TIME * 0.25, above);
+		float t = animation_clock < 0.0 ? TIME : animation_clock;
+		vec4 cloud = drifting_cloud(cam_x * 0.1 + x + t * 0.25, above);
 		c = mix(c, cloud.rgb, cloud.a);
 		cover = max(cover, cloud.a);
 	}

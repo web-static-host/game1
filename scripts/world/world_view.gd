@@ -10,11 +10,14 @@ const CHUNK_PX := TILE * SIZE
 const MARGIN := 1
 const SHIFT_DISTANCE := 16 * CHUNK_PX
 const GEN_BUDGET_USEC := 6000
+const STREAM_BUDGET_USEC := 3200
 ## Пока виден экран загрузки — куски строятся без оглядки на плавность (кадр всё равно закрыт).
 const LOAD_BUDGET_USEC := 60000
 var fast_load := false
 ## Неизменяемый фон меню готовит геометрию по четвертям до входа в кадр.
 var stream_meshes := false
+var lake_material: ShaderMaterial
+var preparation_deadline := 0
 
 var world: WorldData
 var colony: Colony
@@ -104,6 +107,8 @@ func focus_cell(c: Vector2i) -> void:
 func _process(_delta: float) -> void:
 	if world == null:
 		return
+	if stream_meshes:
+		preparation_deadline = Time.get_ticks_usec() + (LOAD_BUDGET_USEC if fast_load else STREAM_BUDGET_USEC)
 	_shift_origin_if_needed()
 	_update_chunks()
 	_redraw_dirty()
@@ -178,6 +183,7 @@ func _update_chunks() -> void:
 			break
 		var c := world.get_chunk(key.x, key.y)
 		var v := ChunkView.new()
+		v.lake_material = lake_material
 		v.setup(world, c, stream_meshes)
 		v.position = cell_to_local(key * SIZE)
 		add_child(v)
@@ -189,13 +195,13 @@ func _update_chunks() -> void:
 				if _views.has(key + d):
 					world.dirty[key + d] = true
 	if stream_meshes and (fast_load or not created):
-		_prepare_streamed_meshes(rect, center, start)
+		_prepare_streamed_meshes(rect, center)
 	# Держим в памяти чанки с запасом вокруг экрана.
 	if world.chunks.size() > 1500:
 		world.evict_outside(rect.grow(8))
 
 
-func _prepare_streamed_meshes(rect: Rect2i, center: Vector2i, started: int) -> void:
+func _prepare_streamed_meshes(rect: Rect2i, center: Vector2i) -> void:
 	var pending: Array[Vector2i] = []
 	for key: Vector2i in _views:
 		if rect.has_point(key) and not _views[key].mesh_ready():
@@ -203,19 +209,19 @@ func _prepare_streamed_meshes(rect: Rect2i, center: Vector2i, started: int) -> v
 	pending.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return (a - center).length_squared() < (b - center).length_squared())
 	for key in pending:
+		if Time.get_ticks_usec() >= preparation_deadline:
+			return
 		# Для бесшовных краёв нужны данные соседей. Их модели рисовать пока рано.
 		for dy in range(-1, 2):
 			for dx in range(-1, 2):
 				var other := key + Vector2i(dx, dy)
 				if not world.has_chunk(other.x, other.y):
 					world.get_chunk(other.x, other.y)
-					if not fast_load or Time.get_ticks_usec() - started > LOAD_BUDGET_USEC:
+					if Time.get_ticks_usec() >= preparation_deadline:
 						return
 		var view: ChunkView = _views[key]
-		while not view.mesh_ready():
-			view.prepare_part()
-			if not fast_load or Time.get_ticks_usec() - started > LOAD_BUDGET_USEC:
-				return
+		while not view.mesh_ready() and Time.get_ticks_usec() < preparation_deadline:
+			view.prepare_part(preparation_deadline)
 
 
 ## Сколько из видимых кусков мира уже построено (0..1) — для экрана загрузки.

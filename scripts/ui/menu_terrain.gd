@@ -142,9 +142,9 @@ func _make_layout(district: int) -> Array[Array]:
 	var lower: int = LOWER_ROOMS[_style(district, 75, LOWER_ROOMS.size())]
 	var lake := _lake_of_segment(district)
 	var public_width := 3 * ((stairs - 14) / 3)
-	var side_width := 6 + 3 * _style(district, 90, 3)
-	var work_width := mini(6 + 3 * _style(district, 91, 3), (stairs - JOINT - 4) / 3 * 3)
-	var store_width := 6 + 3 * _style(district, 92, 3)
+	var side_width := 6 + 3 * _style(district, 90, 2)
+	var work_width := 6 + 3 * _style(district, 91, 2)
+	var store_width := 6 + 3 * _style(district, 92, 2)
 	var layout: Array[Array] = [
 		_room(8, 6, yard, RoomType.HOME, "wood"),
 		_room(stairs - public_width, public_width, yard, street, mat),
@@ -163,13 +163,13 @@ func _make_layout(district: int) -> Array[Array]:
 		layout.append(_shaft(JOINT, mini(previous_gallery, gallery) - 2, maxi(previous_gallery, gallery), Project.Kind.TUNNEL, mat))
 		layout.append(_passage(JOINT + 1, stairs - work_width - JOINT - 1, gallery, Project.Kind.TUNNEL, mat))
 	for floor_y in range(yard - 3, loft - 1, -3):
-		var width := 6 + 3 * _style(district, 93 + floor_y - yard, 3)
+		var width := 6 + 3 * _style(district, 93 + floor_y - yard, 2)
 		var use := RoomType.HOME if floor_y != loft else street
 		layout.append(_room(stairs - width, width, floor_y, use, mat))
 	if _style(district, 76, 3) != 0:
 		layout.append(_room(right, 6 + 3 * _style(district, 94, 2), side, RoomType.FARM, "brick"))
 	if cellar > gallery:
-		var width := 6 + 3 * _style(district, 95, 3)
+		var width := 6 + 3 * _style(district, 95, 2)
 		layout.append(_room(stairs - width, width, cellar, lower, mat))
 		if not lift or _lift_bottom(district) == cellar:
 			layout.append(_passage(right, width, cellar, Project.Kind.MINE, mat))
