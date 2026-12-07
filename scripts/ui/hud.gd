@@ -155,6 +155,7 @@ var _tool_mat := {}
 var _dialog: PanelContainer
 var _dialog_title: Label
 var _dialog_text: Label
+var _dialog_pauses_game := false
 
 
 func _ready() -> void:
@@ -1363,6 +1364,7 @@ func _fill_rows(spec: Dictionary) -> void:
 		_fill_body(rows)
 		return
 	var room: Dictionary = spec["room"]
+	var activity: Dictionary = room.get("activity", {})
 	var warns := []
 	var tiles := []
 	var conds := []
@@ -1376,7 +1378,10 @@ func _fill_rows(spec: Dictionary) -> void:
 		if row.get("super", false) or label == "Найдено":
 			continue   # супер-материал — в блоке «Материал стен»; находки в карточке не нужны
 		if t == "warning":
-			warns.append(row)
+			if activity.is_empty():
+				warns.append(row)
+			elif row.get("text", "") != activity["text"]:
+				rest.append(row)
 		elif t == "progress" and room.get("site", false):
 			# Стройка: весь ход работ — плитками (копка, укрепление, стройка).
 			tiles.append([{"Копка": "mine", "Укрепление": "repair"}.get(label, "build"), label, row])
@@ -1537,21 +1542,11 @@ func _build_room_top(room: Dictionary, warns: Array, tiles: Array) -> void:
 	for c in _room_top.get_children():
 		_room_top.remove_child(c)
 		c.queue_free()
-	# Все проблемы — сразу на виду, оранжевыми плашками.
+	var activity: Dictionary = room.get("activity", {})
+	if not activity.is_empty():
+		_room_top.add_child(_room_notice(activity["text"], activity["active"]))
 	for warn: Dictionary in warns:
-		var wp := PanelContainer.new()
-		wp.add_theme_stylebox_override("panel", UiStyle.grad(UiStyle.ORANGE_A, UiStyle.ORANGE_B, 14, 8, false))
-		var wh := HBoxContainer.new()
-		wh.add_theme_constant_override("separation", 10)
-		wp.add_child(wh)
-		wh.add_child(IconView.make("", 30, "warning", Color(1, 0.95, 0.4)))
-		var wl := _label(warn["text"], 15, Color.WHITE)
-		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		wl.max_lines_visible = 2
-		wl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		wl.custom_minimum_size = Vector2(_pw - 60.0, 0)
-		wh.add_child(wl)
-		_room_top.add_child(wp)
+		_room_top.add_child(_room_notice(warn["text"], false, 2))
 	if not tiles.is_empty():
 		var tr := HBoxContainer.new()
 		tr.add_theme_constant_override("separation", 8)
@@ -1561,6 +1556,23 @@ func _build_room_top(room: Dictionary, warns: Array, tiles: Array) -> void:
 	var mat: String = room.get("material", "")
 	if not mat.is_empty():
 		_room_top.add_child(_room_material(room))
+
+
+func _room_notice(text: String, active: bool, max_lines := -1) -> Control:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UiStyle.flat(Color(0.12, 0.31, 0.33), 14, 8) if active \
+		else UiStyle.grad(UiStyle.ORANGE_A, UiStyle.ORANGE_B, 14, 8, false))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	panel.add_child(row)
+	row.add_child(IconView.make("", 26, "people" if active else "warning", Color.WHITE if active else Color(1, 0.95, 0.4)))
+	var label := _label(text, 16, Color.WHITE)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.max_lines_visible = max_lines
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.custom_minimum_size = Vector2(maxf(0.0, _pw - 58.0), 0)
+	row.add_child(label)
+	return panel
 
 
 ## Блок «Материал стен»: какой материал и что он даёт (супер-материал — выделен золотом).
@@ -3543,7 +3555,9 @@ func _ask_exit() -> void:
 func back_pressed() -> void:
 	# «Назад» меню не открывает (меню — только кнопкой): закрывает открытое меню, иначе
 	# игра сворачивается.
-	if _sub.visible and _sub_standalone:
+	if _dialog.visible:
+		_dialog.visible = false
+	elif _sub.visible and _sub_standalone:
 		_sub_standalone = false
 		_sub.visible = false
 	elif _sub.visible:
@@ -3556,7 +3570,7 @@ func back_pressed() -> void:
 
 ## Открыто меню игры — время стоит.
 func menu_open() -> bool:
-	return _menu.visible or _sub.visible
+	return _menu.visible or _sub.visible or (_dialog.visible and _dialog_pauses_game)
 
 
 ## Кнопка меню: значок рядом с подписью.
@@ -4368,10 +4382,18 @@ func _mini_chip(item: Array) -> Control:
 	return p
 
 
-func show_message(title: String, text: String) -> void:
+func show_message(title: String, text: String, pause_game := false) -> void:
 	_dialog_title.text = title
 	_dialog_text.text = text
+	_dialog_pauses_game = pause_game
 	_dialog.visible = true
+
+
+func show_first_season_letter() -> void:
+	show_message("Письмо на первый сезон", "Гаврики, к лету обустройте лагерь.\n\n"
+		+ "Соберите ягоды, дерево и камень. Рыба поможет пополнить запас еды, если рядом есть вода.\n\n"
+		+ "Обустройте жильё с кроватями на пятерых. Поставьте рядом очаг и запасите дрова.\n\n"
+		+ "Обустройте ферму, назначьте гаврика и соберите первый урожай. Оставьте запас еды и топлива на холодные дни.", true)
 
 
 func clear_notifications() -> void:

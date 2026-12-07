@@ -27,6 +27,7 @@ var _launch := {}
 var world_view: WorldView
 var camera: CameraController
 var hud: Hud
+var _audio: GameAudio
 var mode := Hud.Mode.LOOK
 var _sky: ColorRect
 ## Высота земли, к которой привязан фон (y клетки): самая низкая земля на экране, сглаженно.
@@ -140,7 +141,6 @@ func _ready() -> void:
 	if data.is_empty():
 		colony.disasters = bool(meta.get("disasters", true))
 		colony.start_new(_home.x)
-		hud.log_event("У вас 5 гавриков и пустой склад. Начните со «Сбора»: кусты с ягодами — еда, деревья и валуны — дерево и камень.", "info")
 	else:
 		SaveSystem.apply(data, world, colony)
 		var cam: Array = data.get("camera", [])
@@ -167,6 +167,8 @@ func _ready() -> void:
 	if data.is_empty() and not _world_id.is_empty():
 		_save()
 	_loading_begin("Создание мира" if data.is_empty() else "Загрузка: %s" % Planet.planet_name(_planet), 0.5)
+	if data.is_empty():
+		_loader.tree_exited.connect(hud.show_first_season_letter, CONNECT_ONE_SHOT)
 
 
 ## --- Экран загрузки ----------------------------------------------------------------------
@@ -252,6 +254,8 @@ func _build_scene() -> void:
 	world_view = WorldView.new()
 	add_child(world_view)
 	world_view.setup(world, colony, camera)
+	_audio = GameAudio.new()
+	add_child(_audio)
 
 	var ui_layer := CanvasLayer.new()
 	ui_layer.layer = 10
@@ -391,6 +395,8 @@ func _on_setting(key: String, value: Variant) -> void:
 			_background = bool(value)
 		"autosave_min":
 			_autosave = 0.0
+		"sound":
+			_audio.set_enabled(bool(value))
 
 
 ## Выйти в главное меню (сохранившись, если так настроено).
@@ -471,14 +477,29 @@ func _hook(e: Dictionary) -> void:
 	var c: Colony = e["colony"]
 	var planet: String = e["planet"]
 	c.secret_found.connect(func(t: String, text: String) -> void: hud.show_message(t, text))
+	c.block_dug.connect(func(cell: Vector2i, _material: int, _from: Vector2) -> void:
+		if _sounds_on(c):
+			_audio.dig_at(world_view.to_global(world_view.cell_to_local(cell))))
+	c.cargo_delivered.connect(func(cell: Vector2i) -> void:
+		if _sounds_on(c):
+			_audio.deliver_at(world_view.to_global(world_view.cell_to_local(cell))))
+	c.construction_finished.connect(func() -> void:
+		if _sounds_on(c):
+			_audio.complete())
 	c.event_logged.connect(func(t: String, k: String) -> void:
 		if c == colony:
 			hud.log_event(t, k, c.log_at)
+			if k == "danger" and _sounds_on(c):
+				_audio.alert()
 		elif k == "danger" or k == "good":
 			hud.log_event("[%s] %s" % [Planet.planet_name(planet), t], k))
 	c.quaked.connect(func(mag: int) -> void:
 		if c == colony:
 			_shake = 1.2 + mag * 0.8)
+
+
+func _sounds_on(c: Colony) -> bool:
+	return _audio.enabled and c == colony and not c.offline and not _away and _loader == null and not hud.menu_open()
 
 
 func _on_arrived(planet: String, c: Colony, new_world: bool) -> void:
@@ -2712,7 +2733,8 @@ static func _wear_color(w: float) -> Color:
 
 func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 	var rows := []
-	if colony.has_blockage(p):
+	var blocked_passage := colony.has_blockage(p)
+	if blocked_passage:
 		rows.append({"type": "warning", "text": "Завал: %d м³ обломков перекрыли проход — дальше гаврики не пройдут. «Разобрать завал» — его раскопают %s, укрепление останется." % [
 			colony.remaining_dig(p).size(), "шахтёры" if p.kind == Project.Kind.MINE else "строители"]})
 	var sub := "на паузе" if p.paused else p.phase_name()
@@ -3072,6 +3094,7 @@ func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 		spec["room"] = _passage_view(p)
 	elif p.phase != Project.Phase.DONE:
 		spec["room"] = _site_view(p)
+	spec["room"]["activity"] = ProjectActivity.describe(colony, p, blocked_passage)
 	return spec
 
 
@@ -4031,6 +4054,8 @@ func _update_sky(delta := 0.0) -> void:
 	elif moving:
 		_sky_ground = lerpf(_sky_ground, low, 1.0 - exp(-delta * 8.0))
 	m.set_shader_parameter("ground_alt", -_sky_ground)
+	var sky_fraction := clampf((_sky_ground - top_y) / maxf(1.0, bottom_y - top_y), 0.0, 1.0)
+	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _away and not hud.menu_open() else 0.0)
 	world_view.set_season(colony.is_winter(), month)
 	# Ночью мир чуть темнее.
 	_night.color = Color(0.62, 0.66, 0.85).lerp(Color.WHITE, light)

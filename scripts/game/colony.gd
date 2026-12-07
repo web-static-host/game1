@@ -9,6 +9,8 @@ signal event_logged(text: String, kind: String)
 ## Землетрясение (для тряски камеры).
 signal quaked(magnitude: int)
 signal block_dug(cell: Vector2i, material: int, from: Vector2)
+signal cargo_delivered(cell: Vector2i)
+signal construction_finished
 
 const START_UNITS := 5
 ## Ресурсов на старте нет — их сначала нужно собрать.
@@ -3599,6 +3601,8 @@ func _try_pay(p: Project) -> void:
 
 
 func _finish_project(p: Project) -> void:
+	if not offline:
+		construction_finished.emit()
 	if p.extends_id > 0 and _merge_extension(p):
 		return
 	# Принесённое на обустройство остаётся в комнате, лишнее — на склад.
@@ -4278,6 +4282,8 @@ func cancel_equip(p: Project) -> void:
 
 
 func _finish_equip(p: Project) -> void:
+	if not offline:
+		construction_finished.emit()
 	_return_delivered(p)
 	p.phase = Project.Phase.DONE
 	p.blocked = ""
@@ -9136,6 +9142,8 @@ func _haul_deliver(u: Unit) -> void:
 	var end := u.cargo_end
 	u.carry_amount = 0
 	_drop(u)
+	if n > 0 and not offline:
+		cargo_delivered.emit(spot)
 	if p != null and p.kind == Project.Kind.LIFT and to_storage and end >= 0:
 		# Груз — в грузовой лифт: он довезёт до склада у другого конца.
 		p.lift_buf[end][k] = int(p.lift_buf[end].get(k, 0)) + n

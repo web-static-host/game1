@@ -10,6 +10,7 @@ const DEFAULTS := {
 	"save_on_exit": true,
 	"background": false,
 	"models": true,
+	"sound": true,
 }
 ## Как часто можно автосохранять, минут (0 — выключено).
 const AUTOSAVE_CHOICES := [0, 1, 2, 5, 10]
