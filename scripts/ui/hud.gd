@@ -16,8 +16,7 @@ signal worlds_pressed
 signal food_pressed
 ## Открыли меню стройки — main присылает плитки комнат (set_build_rooms).
 signal build_opened
-## Выбрана скорость игры: номер кнопки (×1, ×10, ×20).
-signal speed_selected(index: int)
+signal ad_privacy_pressed
 signal science_pressed
 signal people_pressed
 ## Кнопка «Постройки»: список всех построек.
@@ -67,7 +66,6 @@ const TOOL_HINTS := {
 const TOOL_INFO := {Mode.TUNNEL: "tunnel", Mode.MINE: "mine", Mode.BRIDGE: "bridge", Mode.LIFT: "lift",
 	Mode.CARGO_LIFT: "cargo_lift", Mode.DRILL: "drill", Mode.DRILL_LIFT: "drill_lift", Mode.PROBE: "probe", Mode.ROOM: "room"}
 const ROOM_SIZES := [[3, "Малая 3×3"], [6, "Средняя 6×3"], [9, "Большая 9×3"]]
-const SPEED_NAMES := ["×1", "×2", "×10", "×20"]
 ## Отступы от краёв экрана (скруглённые углы, вырезы камеры).
 const SIDE := 34.0
 const EDGE_TOP := 14.0
@@ -113,6 +111,9 @@ var _tool_lock := {}
 var _room_purpose := 0
 var _menu: PanelContainer
 var _menu_load: Button
+var _ad_privacy: Button
+var _reward_button: Button
+var _reward_show: Callable
 ## Окно поверх меню: «Загрузить», «Настройки», «Выйти в меню».
 var _sub: PanelContainer
 var _sub_box: VBoxContainer
@@ -433,7 +434,7 @@ func set_date(text: String, weather := "") -> void:
 		_weather.visible = false
 
 
-## Пояснение, когда фактическая скорость ниже выбранной.
+## Остаток времени текущего бонуса.
 func set_status(text: String) -> void:
 	if _status.text == text:
 		return
@@ -519,36 +520,6 @@ func _build_bottom(box: VBoxContainer) -> void:
 	bar.add_child(worlds)
 	var home := IconButton.make("home", "К базе")
 	bar.add_child(home)
-	# Скорость — переключатель в одной панели.
-	var seg := PanelContainer.new()
-	seg.add_theme_stylebox_override("panel", _win(18, 6, 0.86))
-	seg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.add_child(seg)
-	var seg_row := HBoxContainer.new()
-	seg_row.add_theme_constant_override("separation", 4)
-	seg.add_child(seg_row)
-	var speeds := ButtonGroup.new()
-	var flat := _box(Color(0, 0, 0, 0), 14, 6)
-	for i in SPEED_NAMES.size():
-		var b := Button.new()
-		b.text = SPEED_NAMES[i]
-		b.custom_minimum_size = Vector2(64, 62)
-		b.focus_mode = Control.FOCUS_NONE
-		b.toggle_mode = true
-		b.button_group = speeds
-		b.button_pressed = i == 0
-		b.add_theme_font_override("font", Fonts.black())
-		b.add_theme_font_size_override("font_size", 22)
-		for st in ["normal", "hover", "disabled"]:
-			b.add_theme_stylebox_override(st, flat)
-		# Поля у нажатой — как у обычной: иначе «×20» не влезала и показывалась «×2».
-		var on := UiStyle.grad(UiStyle.ORANGE_A, UiStyle.ORANGE_B, 14, 8, true, false)
-		on.content_margin_left = 6
-		on.content_margin_right = 6
-		for st in ["pressed", "hover_pressed"]:
-			b.add_theme_stylebox_override(st, on)
-		b.pressed.connect(func() -> void: speed_selected.emit(i))
-		seg_row.add_child(b)
 	var menu := IconButton.make("menu", "Меню")
 	bar.add_child(menu)
 	home.pressed.connect(func() -> void: home_pressed.emit())
@@ -1017,6 +988,15 @@ func _build_panel() -> void:
 	_room_top.add_theme_constant_override("separation", 10)
 	_room_top.visible = false
 	colb.add_child(_room_top)
+	_reward_button = Button.new()
+	_reward_button.visible = false
+	_reward_button.focus_mode = Control.FOCUS_NONE
+	_reward_button.custom_minimum_size.y = 48
+	_reward_button.add_theme_font_size_override("font_size", 17)
+	_reward_button.pressed.connect(func() -> void:
+		if _reward_show.is_valid():
+			_reward_show.call())
+	colb.add_child(_reward_button)
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1360,6 +1340,7 @@ func _set_room_mode(spec: Dictionary) -> void:
 ## Строки карточки: в карточке комнаты главное — в показатели и колонки, остальное — в середину.
 func _fill_rows(spec: Dictionary) -> void:
 	var rows: Array = spec.get("rows", [])
+	_set_reward_offer(spec.get("room", {}).get("reward", {}))
 	if not _room_mode:
 		_fill_body(rows)
 		return
@@ -1420,6 +1401,13 @@ func _fill_rows(spec: Dictionary) -> void:
 	_room_desc_title = _title.text
 	_room_desc_sections = room.get("desc_sections", [])
 	_desc_btn.visible = not desc.is_empty() or not _room_desc_sections.is_empty()
+
+
+func _set_reward_offer(offer: Dictionary) -> void:
+	_reward_show = offer.get("show", Callable())
+	_reward_button.visible = not offer.is_empty()
+	_reward_button.text = offer.get("text", "")
+	_reward_button.disabled = not _reward_show.is_valid()
 
 
 ## Панель постоянного размера: содержимое не растягивает её, лишнее обрезается снизу.
@@ -3357,6 +3345,9 @@ func _build_menu(center: CenterContainer) -> void:
 	_menu_load.pressed.connect(_open_load)
 	var settings := _menu_button(v, "Настройки")
 	settings.pressed.connect(_open_settings)
+	_ad_privacy = _menu_button(v, "Конфиденциальность рекламы")
+	_ad_privacy.visible = false
+	_ad_privacy.pressed.connect(func() -> void: ad_privacy_pressed.emit())
 	var res_help := _menu_button(v, "Ресурсы: где искать")
 	res_help.pressed.connect(func() -> void: _open_resources(false))
 	var export := _menu_button(v, "Сохранение в файл")
@@ -3372,6 +3363,10 @@ func _build_menu(center: CenterContainer) -> void:
 	_sub_box = VBoxContainer.new()
 	_sub_box.add_theme_constant_override("separation", 12)
 	_sub.add_child(_sub_box)
+
+
+func set_ad_privacy_visible(visible_for_ads: bool) -> void:
+	_ad_privacy.visible = visible_for_ads
 
 
 ## Окно поверх меню: заголовок, содержимое (с прокруткой) и кнопки внизу.
@@ -4390,10 +4385,9 @@ func show_message(title: String, text: String, pause_game := false) -> void:
 
 
 func show_first_season_letter() -> void:
-	show_message("Письмо на первый сезон", "В этой игре нет обучения, но вот что важно знать. "
-		+ "Чтобы колония выжила, до наступления холодов нужно обустроить тёплое жильё и запасти еду и дрова.\n\n"
-		+ "Соберите ягоды, чтобы прокормить гавриков в первые дни. Для первых построек запасите дерево и камень. "
-		+ "Постройте амбар, чтобы хранить ягоды и будущий урожай.\n\n"
+	show_message("Письмо на первый сезон", "В этой игре нет обучения. Это письмо подскажет, с чего начать. "
+		+ "Чтобы колония пережила первые холода, обустройте тёплое жильё и запасите еду и дрова.\n\n"
+		+ "Постройте амбар, чтобы хранить ягоды и будущий урожай. Постройте склад, чтобы запасать дерево и камень.\n\n"
 		+ "Обустройте жильё с кроватями на всех пятерых. Поставьте очаг рядом с жильём и фермой, чтобы тепло доходило до обеих комнат. "
 		+ "Оставьте часть дерева на дрова.\n\n"
 		+ "Как только ферма будет готова, назначьте туда гаврика, чтобы успеть собрать первый урожай. "

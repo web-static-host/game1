@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      rewarded_test:
+        description: APK с тестовыми роликами AdMob
+        type: boolean
+        default: false
 
 env:
   GODOT_VERSION: 4.4.1
@@ -24,7 +29,7 @@ jobs:
     needs: tests
     runs-on: ubuntu-22.04
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('android-pr-{0}', github.run_id) || 'android-release' }}
+      group: ${{ (github.event_name == 'pull_request' || inputs.rewarded_test) && format('android-check-{0}', github.run_id) || 'android-release' }}
       cancel-in-progress: false
     permissions:
       contents: write
@@ -72,6 +77,20 @@ jobs:
           sed -i -E "s/^config\/version=.*/config\/version=\"$VERSION\"/" project.godot
           grep -E '^version/(code|name)=' export_presets.cfg
           grep '^config/version=' project.godot
+      - name: Подготовка AdMob
+        if: inputs.rewarded_test || vars.ADMOB_APP_ID != '' || vars.ADMOB_REWARDED_UNIT_ID != ''
+        shell: bash
+        env:
+          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
+          ADMOB_REWARDED_UNIT_ID: ${{ vars.ADMOB_REWARDED_UNIT_ID }}
+          ADMOB_TEST_APK: ${{ inputs.rewarded_test }}
+        run: |
+          set -eu
+          python3 ci/android/prepare_rewarded_ads.py "${GODOT_VERSION}.stable" \
+            "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
+            yes | sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
       - name: Сборка APK
         run: |
           # Постоянный отладочный ключ: подпись одинаковая, APK ставится поверх старого.
@@ -84,13 +103,13 @@ jobs:
           ls -la build
       - uses: actions/upload-artifact@v4
         with:
-          name: vertikal-debug-apk
+          name: ${{ inputs.rewarded_test && 'vertikal-rewarded-test-apk' || 'vertikal-debug-apk' }}
           path: build/vertikal.apk
           if-no-files-found: error
       # Прямая ссылка на APK без архива:
       # https://github.com/<владелец>/<репозиторий>/releases/latest/download/vertikal.apk
       - name: Публикация APK в Releases
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: ${{ !inputs.rewarded_test && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}

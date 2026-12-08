@@ -150,6 +150,7 @@ var quake_factor := 1.0
 ## Стихийные бедствия (бури, землетрясения) — выбирается при создании игры.
 var disasters := true
 var research := Research.new()
+var reward_boost := RewardBoost.new()
 ## Энергия: сколько дают генераторы, сколько берут потребители, доля обеспеченности 0..1.
 var power_made := 0
 var power_used := 0
@@ -6696,6 +6697,30 @@ func work_factor(u: Unit, task: int, c: Vector2i) -> float:
 	return fit * work
 
 
+func reward_kind(p: Project) -> RewardBoost.Kind:
+	if p == null:
+		return RewardBoost.Kind.NONE
+	if p.phase != Project.Phase.DONE:
+		if p.kind not in [Project.Kind.MINE, Project.Kind.PROBE, Project.Kind.DRILL] and p.equip_rocket.is_empty():
+			return RewardBoost.Kind.BUILD
+	elif p.kind == Project.Kind.ROOM:
+		if p.purpose == RoomType.FARM:
+			return RewardBoost.Kind.HARVEST
+		if p.purpose == RoomType.LAB and not research.current.is_empty():
+			return RewardBoost.Kind.SCIENCE
+	return RewardBoost.Kind.NONE
+
+
+func tick_reward_boost(seconds: float) -> void:
+	reward_boost.tick(seconds)
+	if reward_boost.kind == RewardBoost.Kind.NONE:
+		return
+	var target := project_by_id(reward_boost.project_id)
+	if reward_kind(target) != reward_boost.kind or (reward_boost.kind == RewardBoost.Kind.SCIENCE \
+			and research.current != reward_boost.research_id):
+		reward_boost.finish()
+
+
 func _work(u: Unit, dt: float) -> void:
 	var skill := Unit.skill_for(u.task)
 	var rate := dt
@@ -6707,6 +6732,9 @@ func _work(u: Unit, dt: float) -> void:
 		if u.level(skill) > before:
 			_log("%s: навык «%s» вырос до %d" % [u.name, Unit.SKILL_NAMES[skill], u.level(skill)], "good", u.cell())
 		rate = dt * u.speed(skill) * u.need_factor() * work_factor(u, u.task, u.target) * u.age_factor() * light_factor(u)
+	if not offline and reward_boost.applies(RewardBoost.Kind.BUILD, u.project_id) \
+			and u.task in [Unit.Task.DIG, Unit.Task.SUPPORT, Unit.Task.BUILD, Unit.Task.EQUIP]:
+		rate *= 2.0
 	match u.task:
 		Unit.Task.DIG:
 			var c := u.target
@@ -6780,6 +6808,8 @@ func _work(u: Unit, dt: float) -> void:
 			if u.work_t >= FARM_SHIFT:
 				_drop(u)
 		Unit.Task.RESEARCH:
+			if not offline and reward_boost.applies(RewardBoost.Kind.SCIENCE, u.project_id, research.current):
+				rate *= 2.0
 			_research(rate * automation_bonus() * bonus_of_id(u.project_id))
 			u.work_t += dt
 			if u.work_t >= FARM_SHIFT:
@@ -6790,9 +6820,12 @@ func _work(u: Unit, dt: float) -> void:
 				_drop(u)
 				return
 			p.farm_progress += rate * farm_bonus() * p.bonus()
-			while p.farm_progress >= RoomType.FARM_CYCLE:
+			while p.farm_progress >= RoomType.FARM_CYCLE and not _mark_full(p):
 				p.farm_progress -= RoomType.FARM_CYCLE
-				_produce(p, "food", 1)
+				var harvest := 1
+				if not offline and reward_boost.applies(RewardBoost.Kind.HARVEST, p.id):
+					harvest = mini(2, PRODUCE_CAP - output_held(p))
+				_produce(p, "food", harvest)
 			u.work_t += dt
 			if u.work_t >= FARM_SHIFT:
 				_drop(u)
@@ -11137,6 +11170,7 @@ func to_dict() -> Dictionary:
 			inv[u.carry_key] = inv.get(u.carry_key, 0) + u.carry_amount
 	return {
 		"game_time": game_time,
+		"reward_boost": reward_boost.to_dict(),
 		"inventory": inv,
 		"known_resources": known_resources.keys(),
 		"cells_dug": cells_dug,
@@ -11190,6 +11224,7 @@ func load_dict(d: Dictionary) -> void:
 			known_resources[str(k)] = true
 	cells_dug = int(d.get("cells_dug", 0))
 	game_time = float(d.get("game_time", 0.0))
+	reward_boost.load_dict(d.get("reward_boost", {}))
 	for m in d.get("discovered", []):
 		discovered[int(m)] = true
 	for e in d.get("dig_progress", []):

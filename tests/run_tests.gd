@@ -46,6 +46,7 @@ func _initialize() -> void:
 	test_gas_alarm()
 	test_scouting()
 	test_tech_tree()
+	test_reward_boosts()
 	test_genetics()
 	test_residents()
 	test_finish_first()
@@ -2162,6 +2163,112 @@ func test_tech_tree() -> void:
 	check(colony.carry_cap() == 8 and colony.build_bonus() == 1.5 and colony.automation_bonus() == 1.5, "тачки, плотники, автоматика")
 	check(colony.farm_bonus() >= 1.25, "агрономия прибавила урожай")
 	check(cap == 0 or colony.storage_capacity("wood") > cap, "стеллажи расширили склады")
+
+
+func test_reward_boosts() -> void:
+	var colony := _new_colony(31)
+	_start(colony, 0)
+	var room := Project.new()
+	room.id = colony.next_project_id
+	colony.next_project_id += 1
+	room.kind = Project.Kind.ROOM
+	room.material = "wood"
+	room.rect = Rect2i(1, colony.world.gen.surface_y(1) + 1, 6, 3)
+	colony.projects.append(room)
+	var worker := colony.units[0]
+	worker.project_id = room.id
+	worker.target = room.rect.position
+	room.equip_target = RoomType.HOME
+	var boost := colony.reward_boost
+	check(boost.start(RewardBoost.Kind.BUILD, room.id), "можно активировать бонус выбранной стройки")
+	check(not boost.start(RewardBoost.Kind.HARVEST, room.id + 1), "второй рекламный бонус не складывается с первым")
+	for phase: Project.Phase in [Project.Phase.DIG, Project.Phase.BUILD, Project.Phase.EQUIP]:
+		room.phase = phase
+		check(colony.reward_kind(room) == RewardBoost.Kind.BUILD, "бонус проходит этапы стройки")
+	worker.task = Unit.Task.DIG
+	colony._work(worker, 0.05)
+	var boosted_dig: float = colony.dig_progress[worker.target]
+	colony.dig_progress.clear()
+	colony.offline = true
+	colony._work(worker, 0.05)
+	colony.offline = false
+	check(is_equal_approx(boosted_dig, 2.0 * colony.dig_progress[worker.target]), "копка ×2 без удвоения офлайн-работы")
+	worker.task = Unit.Task.SUPPORT
+	colony._work(worker, 0.05)
+	var boosted_support := room.support_progress
+	room.support_progress = 0.0
+	colony.offline = true
+	colony._work(worker, 0.05)
+	colony.offline = false
+	check(is_equal_approx(boosted_support, 2.0 * room.support_progress), "укрепление ×2")
+	worker.task = Unit.Task.BUILD
+	colony._work(worker, 0.05)
+	var boosted_build := room.build_done
+	room.build_done = 0.0
+	colony.offline = true
+	colony._work(worker, 0.05)
+	colony.offline = false
+	check(is_equal_approx(boosted_build, 2.0 * room.build_done), "возведение ×2")
+	worker.task = Unit.Task.EQUIP
+	colony._work(worker, 0.05)
+	var boosted_equip := room.equip_done
+	room.equip_done = 0.0
+	colony.offline = true
+	colony._work(worker, 0.05)
+	colony.offline = false
+	check(is_equal_approx(boosted_equip, 2.0 * room.equip_done), "обустройство ×2")
+	colony.tick_reward_boost(125.0)
+	var loaded := _new_colony(31)
+	loaded.load_dict(colony.to_dict())
+	check(loaded.reward_boost.applies(RewardBoost.Kind.BUILD, room.id) and loaded.reward_boost.remaining == 175.0,
+		"остаток времени рекламы сохраняется вместе с колонией")
+	room.phase = Project.Phase.DONE
+	colony.tick_reward_boost(1.0)
+	check(boost.kind == RewardBoost.Kind.NONE and boost.cooldown == RewardBoost.COOLDOWN,
+		"завершив стройку, запускаем паузу между бонусами")
+	colony.tick_reward_boost(RewardBoost.COOLDOWN)
+
+	room.purpose = RoomType.FARM
+	worker.task = Unit.Task.FARM
+	check(boost.start(colony.reward_kind(room), room.id), "бонус урожая можно запустить на ферме")
+	room.farm_progress = RoomType.FARM_CYCLE
+	colony._work(worker, 0.05)
+	check(colony.output_held(room) == 2, "удвоенный урожай поступает в ящики фермы")
+	colony.drop_item(Colony.output_cell(room), "food", Colony.PRODUCE_CAP - 3)
+	room.farm_progress = RoomType.FARM_CYCLE
+	colony._work(worker, 0.05)
+	check(colony.output_held(room) == Colony.PRODUCE_CAP, "удвоенный урожай учитывает вместимость ящиков")
+	colony.tick_reward_boost(RewardBoost.DURATION)
+	colony.tick_reward_boost(RewardBoost.COOLDOWN)
+
+	room.purpose = RoomType.LAB
+	colony.research.start("pottery")
+	worker.task = Unit.Task.RESEARCH
+	check(boost.start(colony.reward_kind(room), room.id, "pottery"), "бонус привязан к исследованию и лаборатории")
+	colony._work(worker, 0.05)
+	var boosted_research := colony.research.progress
+	colony.offline = true
+	colony._work(worker, 0.05)
+	colony.offline = false
+	check(is_equal_approx(3.0 * boosted_research, 2.0 * colony.research.progress), "работа выбранной лаборатории ×2")
+	colony.research.add(10000.0)
+	colony.tick_reward_boost(0.05)
+	check(boost.kind == RewardBoost.Kind.NONE, "после завершения исследования бонус останавливается")
+
+	var ads := RewardedAds.new()
+	var grants := [0]
+	ads.showing = true
+	ads._reward = func() -> void: grants[0] += 1
+	ads._on_reward_earned()
+	ads._on_reward_earned()
+	ads._on_ad_closed(false)
+	check(grants[0] == 1 and not ads.showing, "повторное подтверждение не даёт вторую награду")
+	ads.showing = true
+	ads._reward = func() -> void: grants[0] += 1
+	ads._on_ad_closed(false)
+	ads._on_reward_earned()
+	check(grants[0] == 1, "закрытие ролика без подтверждения не даёт награду")
+	ads.free()
 
 
 ## Генетика: яркие основатели, наследование копий, мутации ~1/10, супер-гаврик по цвету лого.

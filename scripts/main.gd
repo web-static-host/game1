@@ -5,13 +5,13 @@ extends Node2D
 const AUTOSAVE_SEC := 30.0
 ## Сколько времени отсутствия засчитывается (стимул заходить регулярно).
 const OFFLINE_CAP_SEC := 1.0 * 3600.0
+## Повышенные скорости доступны только скриптам замера производительности.
 const SPEEDS := [1.0, 2.0, 10.0, 20.0]
 ## Сколько миллисекунд кадра можно отдать симуляции.
 const SIM_BUDGET_MS := 30.0
 ## Сколько стоит секунда игры (мс), скользящее среднее — по нему режем шаг.
 ## Сколько игровых секунд симулировать за кадр, чтобы уложиться в бюджет (подстраивается).
 var _step_cap := 2.0
-var _real_speed := 1.0
 const STATUS_INTERVAL := 0.2
 
 var world: WorldData
@@ -28,6 +28,7 @@ var world_view: WorldView
 var camera: CameraController
 var hud: Hud
 var _audio: GameAudio
+var _rewarded_ads: RewardedAds
 var mode := Hud.Mode.LOOK
 var _sky: ColorRect
 ## Высота земли, к которой привязан фон (y клетки): самая низкая земля на экране, сглаженно.
@@ -264,6 +265,9 @@ func _build_scene() -> void:
 	ui_layer.add_child(hud)
 	# Превью комнаты в карточке — тот же мир своей камерой.
 	hud.room_world = get_viewport().world_2d
+	_rewarded_ads = RewardedAds.new()
+	add_child(_rewarded_ads)
+	hud.ad_privacy_pressed.connect(_rewarded_ads.show_privacy)
 
 	camera.tapped.connect(_on_tap)
 	camera.grab_test = _grab_test
@@ -281,7 +285,6 @@ func _build_scene() -> void:
 		hud.log_event("Еда: " + " · ".join(parts), "info"))
 	hud.build_opened.connect(func() -> void: hud.set_build_rooms(_build_room_items(), _build_tool_locks()))
 	hud.home_pressed.connect(func() -> void: world_view.focus_cell(_home + Vector2i(0, -3)))
-	hud.speed_selected.connect(func(i: int) -> void: _speed_idx = i)
 	hud.export_pressed.connect(_export_save)
 	hud.log_pressed.connect(func(at: Vector2i) -> void: world_view.focus_cell(at))
 	hud.save_requested.connect(func(sid: String, name: String) -> void:
@@ -306,7 +309,7 @@ func _process(delta: float) -> void:
 		return
 	# Большие паузы (сворачивание) учитываются как оффлайн, а не через delta.
 	# Открыто меню — игра на паузе.
-	var dt := 0.0 if _away or hud.menu_open() else minf(delta, 0.25)
+	var dt := 0.0 if _away or hud.menu_open() or _rewarded_ads.showing else minf(delta, 0.25)
 	# Время идёт во всех мирах сразу; ракеты летят.
 	var want: float = dt * SPEEDS[_speed_idx]
 	# Симуляция не съедает кадр: если на большой колонии шаг дороже бюджета, игра идёт
@@ -318,11 +321,12 @@ func _process(delta: float) -> void:
 	# На ×10 и ×20 расчёту можно чуть больше времени кадра: кадров меньше, время быстрее.
 	var budget := SIM_BUDGET_MS * (1.5 if SPEEDS[_speed_idx] >= 10.0 else 1.0)
 	# Сколько на деле идёт время (большая колония на слабом телефоне не успевает за ×20).
-	if dt > 0.0:
-		_real_speed = lerpf(_real_speed, step / dt, 0.05)
 	var t0 := Time.get_ticks_usec()
 	for e in universe.worlds:
-		(e["colony"] as Colony).update(step)
+		var local_colony: Colony = e["colony"]
+		local_colony.update(step)
+		if dt > 0.0:
+			local_colony.tick_reward_boost(dt)
 	universe.update(step)
 	if step > 0.0:
 		var ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -369,7 +373,7 @@ func _notification(what: int) -> void:
 				_away = true
 				if bool(Settings.get_value("save_on_exit")):
 					_save()
-				_paused_at = Time.get_unix_time_from_system()
+				_paused_at = 0.0 if _rewarded_ads != null and _rewarded_ads.showing else Time.get_unix_time_from_system()
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
 			if world != null and _away:
 				_away = false
@@ -499,7 +503,7 @@ func _hook(e: Dictionary) -> void:
 
 
 func _sounds_on(c: Colony) -> bool:
-	return _audio.enabled and c == colony and not c.offline and not _away and _loader == null and not hud.menu_open()
+	return _audio.enabled and c == colony and not c.offline and not _away and _loader == null and not hud.menu_open() and not _rewarded_ads.showing
 
 
 func _on_arrived(planet: String, c: Colony, new_world: bool) -> void:
@@ -975,6 +979,8 @@ func _to_look() -> void:
 # --- Нажатия ---------------------------------------------------------------------
 
 func _on_tap(screen_pos: Vector2) -> void:
+	if _rewarded_ads.showing:
+		return
 	var c := world_view.screen_to_cell(screen_pos)
 	if mode == Hud.Mode.SEND:
 		var su := colony.unit_by_id(_send_unit)
@@ -1935,6 +1941,34 @@ func _drill_tool_show(p: Project) -> void:
 				return
 			_tool_back(p),
 		"on_cancel": func() -> void: _tool_back(p)})
+
+
+func _reward_offer(p: Project) -> Dictionary:
+	var boost := colony.reward_boost
+	if boost.project_id == p.id and boost.kind != RewardBoost.Kind.NONE:
+		return {"text": "%s ×2 · %s" % [RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]}
+	var kind := colony.reward_kind(p)
+	if kind == RewardBoost.Kind.NONE or p.paused or boost.kind != RewardBoost.Kind.NONE or boost.cooldown > 0.0 \
+			or not _rewarded_ads.available:
+		return {}
+	return {"text": "Ролик · %s ×2 на 5 мин" % RewardBoost.TITLES[kind],
+		"show": _show_reward_ad.bind(p)}
+
+
+func _show_reward_ad(p: Project) -> void:
+	var kind := colony.reward_kind(p)
+	if kind == RewardBoost.Kind.NONE or not _reward_offer(p).has("show") or hud.menu_open():
+		return
+	var target_colony := colony
+	var technology := colony.research.current if kind == RewardBoost.Kind.SCIENCE else ""
+	var reward := func() -> void:
+		if target_colony.project_by_id(p.id) == p and target_colony.reward_kind(p) == kind \
+				and (kind != RewardBoost.Kind.SCIENCE or target_colony.research.current == technology) \
+				and target_colony.reward_boost.start(kind, p.id, technology):
+			_save()
+			hud.log_event("%s ×2 на 5 минут" % RewardBoost.TITLES[kind], "good", p.rect.get_center())
+	_rewarded_ads.show_ad(reward, func() -> void:
+		hud.log_event("Реклама пока недоступна", "info"))
 
 
 func _show_project(p: Project) -> void:
@@ -3095,6 +3129,7 @@ func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 	elif p.phase != Project.Phase.DONE:
 		spec["room"] = _site_view(p)
 	spec["room"]["activity"] = ProjectActivity.describe(colony, p, blocked_passage)
+	spec["room"]["reward"] = _reward_offer(p)
 	return spec
 
 
@@ -3969,10 +4004,11 @@ func _update_science_badge() -> void:
 
 
 func _update_status() -> void:
-	# Телефон не успевает за выбранной скоростью — показываем, с какой идёт на деле.
-	var want: float = SPEEDS[_speed_idx]
-	var slow := want > 1.0 and _real_speed < want * 0.85
-	hud.set_status("Скорость ×%d → ×%.0f" % [roundi(want), maxf(1.0, _real_speed)] if slow else "")
+	var boost := colony.reward_boost
+	var bonus := "" if boost.kind == RewardBoost.Kind.NONE else "%s ×2 · %s" % [
+		RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]
+	hud.set_status(bonus)
+	hud.set_ad_privacy_visible(_rewarded_ads.privacy_required)
 	_update_science_badge()
 	var hungry := colony.starving_count()
 	hud.set_resources(colony.inventory, colony.units.size(), hungry, colony.power_made, colony.power_used,
@@ -4055,7 +4091,7 @@ func _update_sky(delta := 0.0) -> void:
 		_sky_ground = lerpf(_sky_ground, low, 1.0 - exp(-delta * 8.0))
 	m.set_shader_parameter("ground_alt", -_sky_ground)
 	var sky_fraction := clampf((_sky_ground - top_y) / maxf(1.0, bottom_y - top_y), 0.0, 1.0)
-	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _away and not hud.menu_open() else 0.0)
+	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _away and not hud.menu_open() and not _rewarded_ads.showing else 0.0)
 	world_view.set_season(colony.is_winter(), month)
 	# Ночью мир чуть темнее.
 	_night.color = Color(0.62, 0.66, 0.85).lerp(Color.WHITE, light)

@@ -5,6 +5,7 @@ export_credentials.cfg
 
 # Сборки
 build/
+/android/.build_version
 *.apk
 *.aab
 *.keystore
