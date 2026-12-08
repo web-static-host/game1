@@ -60,7 +60,7 @@ def main():
     for old, new in (
         ("'8.2.0'", "'8.6.1'"),
         ("compileSdk         : 34", "compileSdk         : 35"),
-        ("minSdk             : 21", "minSdk             : 23"),
+        ("minSdk             : 21", "minSdk             : 24"),
         ("targetSdk          : 34", "targetSdk          : 35"),
         ("'34.0.0'", "'35.0.0'"),
         ("'1.9.20'", "'2.1.20'"),
@@ -72,7 +72,7 @@ def main():
         "gradle_build/use_gradle_build=false",
         "gradle_build/use_gradle_build=true",
     )
-    insert(Path("export_presets.cfg"), 'gradle_build/min_sdk=""', 'gradle_build/min_sdk="23"')
+    insert(Path("export_presets.cfg"), 'gradle_build/min_sdk=""', 'gradle_build/min_sdk="24"')
     insert(Path("export_presets.cfg"), 'gradle_build/target_sdk=""', 'gradle_build/target_sdk="35"')
     insert(Path("export_presets.cfg"), "permissions/internet=false", "permissions/internet=true")
     with Path("project.godot").open("a") as project:

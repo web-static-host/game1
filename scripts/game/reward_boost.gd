@@ -58,6 +58,7 @@ func to_dict() -> Dictionary:
 
 func load_dict(data: Dictionary) -> void:
 	var saved_kind := int(data.get("kind", Kind.NONE))
+	kind = Kind.NONE
 	project_id = int(data.get("project", 0))
 	research_id = str(data.get("research", ""))
 	remaining = clampf(float(data.get("remaining", 0.0)), 0.0, DURATION)

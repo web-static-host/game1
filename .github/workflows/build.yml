@@ -89,7 +89,11 @@ jobs:
           python3 ci/android/prepare_rewarded_ads.py "${GODOT_VERSION}.stable" \
             "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            yes | sdkmanager "platforms;android-35" "build-tools;35.0.0"
+            sdk_manager="$(command -v sdkmanager)"
+            if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+              sdk_manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            yes | "$sdk_manager" "platforms;android-35" "build-tools;35.0.0"
           fi
       - name: Сборка APK
         run: |
