@@ -17,11 +17,12 @@ func _ready() -> void:
 		return
 	_plugin = Engine.get_singleton(PLUGIN)
 	_plugin.connect("availability", _on_availability)
-	_plugin.connect("privacy_required", _on_privacy_required)
-	_plugin.connect("privacy_opened", _on_privacy_opened)
 	_plugin.connect("reward_earned", _on_reward_earned)
 	_plugin.connect("ad_closed", _on_ad_closed)
-	_plugin.connect("privacy_closed", _on_privacy_closed)
+	if _plugin.has_signal("privacy_required"):
+		_plugin.connect("privacy_required", _on_privacy_required)
+		_plugin.connect("privacy_opened", _on_privacy_opened)
+		_plugin.connect("privacy_closed", _on_privacy_closed)
 	_plugin.prepare(unit_id)
 
 

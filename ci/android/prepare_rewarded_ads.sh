@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app_id=${ADMOB_APP_ID:-}
-unit_id=${ADMOB_REWARDED_UNIT_ID:-}
-if [[ ${ADMOB_TEST_APK:-} == true ]]; then
-    app_id='ca-app-pub-3940256099942544~3347511713'
-    unit_id='ca-app-pub-3940256099942544/5224354917'
-fi
-if [[ -z "$app_id" && -z "$unit_id" ]]; then
-    exit 0
-fi
-if [[ ! "$app_id" =~ ^ca-app-pub-[0-9]{16}~[0-9]{10}$ || ! "$unit_id" =~ ^ca-app-pub-[0-9]{16}/[0-9]{10}$ ]]; then
-    echo 'Set both ADMOB_APP_ID and ADMOB_REWARDED_UNIT_ID to valid Android AdMob IDs.' >&2
-    exit 1
-fi
+unit_id='demo-rewarded-yandex'
 
 template_version=$1
 template_zip=$2
@@ -26,12 +14,11 @@ chmod +x "$template_dir/gradlew"
 mkdir -p "$template_dir/src/ru/vertikal/ads"
 cp ci/android/GavrikiRewardedAds.java "$template_dir/src/ru/vertikal/ads/"
 
-sed -i "/<\/application>/i\        <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"$app_id\"/>\n        <meta-data android:name=\"org.godotengine.plugin.v2.GavrikiRewardedAds\" android:value=\"ru.vertikal.ads.GavrikiRewardedAds\"/>" "$template_dir/AndroidManifest.xml"
+sed -i '/<\/application>/i\        <meta-data android:name="org.godotengine.plugin.v2.GavrikiRewardedAds" android:value="ru.vertikal.ads.GavrikiRewardedAds"/>' "$template_dir/AndroidManifest.xml"
 cat >> "$template_dir/build.gradle" <<'GRADLE'
 
 dependencies {
-    implementation 'com.google.android.gms:play-services-ads:25.5.0'
-    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+    implementation 'com.yandex.android:mobileads:8.6.0'
 }
 GRADLE
 
@@ -49,9 +36,8 @@ sed -i \
     -e 's|^gradle_build/min_sdk=""$|gradle_build/min_sdk="24"|' \
     -e 's|^gradle_build/target_sdk=""$|gradle_build/target_sdk="35"|' \
     -e 's|^permissions/internet=false$|permissions/internet=true|' \
+    -e 's|^architectures/x86_64=false$|architectures/x86_64=true|' \
+    -e 's|^package/unique_name="ru.vertikal.game"$|package/unique_name="ru.vertikal.game.adtest"|' \
     export_presets.cfg
-if [[ ${ADMOB_TEST_APK:-} == true ]]; then
-    sed -i 's|^package/unique_name="ru.vertikal.game"$|package/unique_name="ru.vertikal.game.adtest"|' export_presets.cfg
-    sed -i 's|^config/name="Гаврики"$|config/name="Гаврики · тест рекламы"|' project.godot
-fi
+sed -i 's|^config/name="Гаврики"$|config/name="Гаврики · тест РСЯ"|' project.godot
 printf '\n[rewarded_ads]\n\nunit_id="%s"\n' "$unit_id" >> project.godot

@@ -2,11 +2,13 @@ name: Тесты и сборка APK
 
 on:
   push:
+    branches-ignore:
+      - codex/rustore-rewarded
   pull_request:
   workflow_dispatch:
     inputs:
       rewarded_test:
-        description: APK с тестовыми роликами AdMob
+        description: APK с тестовыми роликами РСЯ
         type: boolean
         default: false
 
@@ -79,13 +81,9 @@ jobs:
           sed -i -E "s/^config\/version=.*/config\/version=\"$VERSION\"/" project.godot
           grep -E '^version/(code|name)=' export_presets.cfg
           grep '^config/version=' project.godot
-      - name: Подготовка AdMob
-        if: inputs.rewarded_test || vars.ADMOB_APP_ID != '' || vars.ADMOB_REWARDED_UNIT_ID != ''
+      - name: Подготовка РСЯ
+        if: inputs.rewarded_test
         shell: bash
-        env:
-          ADMOB_APP_ID: ${{ vars.ADMOB_APP_ID }}
-          ADMOB_REWARDED_UNIT_ID: ${{ vars.ADMOB_REWARDED_UNIT_ID }}
-          ADMOB_TEST_APK: ${{ inputs.rewarded_test }}
         run: |
           set -eu
           bash ci/android/prepare_rewarded_ads.sh "${GODOT_VERSION}.stable" \
@@ -126,16 +124,17 @@ jobs:
           grep -F "package: name='ru.vertikal.game.adtest' " build/apk-info.txt
           "$aapt" dump xmltree build/vertikal.apk AndroidManifest.xml > build/apk-manifest.txt
           grep -F 'org.godotengine.plugin.v2.GavrikiRewardedAds' build/apk-manifest.txt
-          grep -F 'ca-app-pub-3940256099942544~3347511713' build/apk-manifest.txt
+          grep -F 'com.yandex.mobile.ads.common.AdActivity' build/apk-manifest.txt
+          grep -F 'unit_id="demo-rewarded-yandex"' project.godot
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.rewarded_test && 'vertikal-rewarded-test-apk' || 'vertikal-debug-apk' }}
+          name: ${{ inputs.rewarded_test && 'gavriki-rsya-test-apk' || 'vertikal-debug-apk' }}
           path: build/vertikal.apk
           if-no-files-found: error
       # Прямая ссылка на APK без архива:
       # https://github.com/<владелец>/<репозиторий>/releases/latest/download/vertikal.apk
       - name: Публикация APK в Releases
-        if: ${{ !inputs.rewarded_test && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ !inputs.rewarded_test && github.ref_name != 'codex/rustore-rewarded' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
