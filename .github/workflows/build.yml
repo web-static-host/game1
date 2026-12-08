@@ -86,10 +86,10 @@ jobs:
           ADMOB_TEST_APK: ${{ inputs.rewarded_test }}
         run: |
           set -eu
-          python3 ci/android/prepare_rewarded_ads.py "${GODOT_VERSION}.stable" \
+          bash ci/android/prepare_rewarded_ads.sh "${GODOT_VERSION}.stable" \
             "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            sdk_manager="$(command -v sdkmanager)"
+            sdk_manager=sdkmanager
             if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
               sdk_manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
             fi
@@ -103,7 +103,15 @@ jobs:
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
           mkdir -p build
           godot --headless --path . --import
-          godot --headless --path . --export-debug "Android" build/vertikal.apk
+          if ! godot --headless --path . --export-debug "Android" build/vertikal.apk > build/android-export.log 2>&1 \
+            || [ ! -s build/vertikal.apk ]; then
+            cat build/android-export.log
+            failure="$(tail -n 26 build/android-export.log)"
+            failure="${failure//%/%25}"
+            failure="${failure//$'\n'/%0A}"
+            printf '::error::%s\n' "$failure"
+            exit 1
+          fi
           ls -la build
       - uses: actions/upload-artifact@v4
         with:
