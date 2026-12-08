@@ -115,6 +115,18 @@ jobs:
             exit 1
           fi
           ls -la build
+      - name: Проверка тестового APK
+        if: inputs.rewarded_test
+        shell: bash
+        run: |
+          set -eu
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          unzip -tq build/vertikal.apk
+          "$aapt" dump badging build/vertikal.apk > build/apk-info.txt
+          grep -F "package: name='ru.vertikal.game.adtest' " build/apk-info.txt
+          "$aapt" dump xmltree build/vertikal.apk AndroidManifest.xml > build/apk-manifest.txt
+          grep -F 'org.godotengine.plugin.v2.GavrikiRewardedAds' build/apk-manifest.txt
+          grep -F 'ca-app-pub-3940256099942544~3347511713' build/apk-manifest.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.rewarded_test && 'vertikal-rewarded-test-apk' || 'vertikal-debug-apk' }}

@@ -50,4 +50,8 @@ sed -i \
     -e 's|^gradle_build/target_sdk=""$|gradle_build/target_sdk="35"|' \
     -e 's|^permissions/internet=false$|permissions/internet=true|' \
     export_presets.cfg
+if [[ ${ADMOB_TEST_APK:-} == true ]]; then
+    sed -i 's|^package/unique_name="ru.vertikal.game"$|package/unique_name="ru.vertikal.game.adtest"|' export_presets.cfg
+    sed -i 's|^config/name="Гаврики"$|config/name="Гаврики · тест рекламы"|' project.godot
+fi
 printf '\n[rewarded_ads]\n\nunit_id="%s"\n' "$unit_id" >> project.godot
