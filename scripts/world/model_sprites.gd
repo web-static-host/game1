@@ -6,8 +6,8 @@ extends Node
 ## и рот), узор, жабры, волосы, рог, усики и панцирь — отдельными небольшими листами, которые в
 ## игре кладутся поверх тела (панцирь — под ним). В каждом листе — все позы, и при съёмке слой
 ## закрыт телом там, где тело впереди (рукой, головой), поэтому наложение — как цельная модель.
-## Сочетания мутаций ничего не стоят: листы общие. Лист снимается, когда впервые нужен; пока он
-## не готов, гаврик рисованный.
+## Сочетания мутаций ничего не стоят: листы общие. Обычные тела и лица идут с игрой, остальные
+## листы снимаются по запросу.
 ## Лист — одна текстура: слева кадры (тело белое, остальное в своих цветах), справа маска тех же
 ## кадров: R — силуэт, G — где красить в цвет (тела или волос). Позы снимаются каждая в своём
 ## маленьком окне со своей 3D-сценой — так соседние позы не заходят друг к другу в кадр.
@@ -240,9 +240,12 @@ var is_baked := false
 var material: ShaderMaterial
 ## Для меню листы уже сняты. В игровом мире по-прежнему снимаем недостающие варианты.
 var prepared: Resource
+var use_bundled_sheets := true
+var loading := false
 
 var _queue: Array[String] = []
 var _failed := {}
+var _starting := false
 var _busy := false
 var _error := ""
 var _uv_meshes := {}
@@ -251,13 +254,14 @@ var _face_shader: Shader
 var _flats := {}
 var _skins := {}
 ## Готовые листы — на диске (снимать долго, особенно на телефоне): со второго запуска — сразу.
-## Сброс — при новой версии игры (каждая сборка) или смене CACHE_VER.
+## Меняйте CACHE_VER при изменении моделей, поз, масок или формата листов.
 const CACHE_DIR := "user://model_sheets"
-const CACHE_VER := "4"
+const CACHE_VER := "5"
 ## При подготовке дополнительных листов не задерживаем игровые кадры пачкой 3D-окон.
 const SHOTS_DURING_LOAD := 8
 const SHOTS_DURING_PLAY := 1
 const PREPARE_BUDGET_US := 2500
+const LOAD_BUDGET_US := 15000
 const FACE_TILE := Vector2i(384, 120)
 var _cache_tasks: Dictionary = {}
 var _cache_prepared := false
@@ -329,29 +333,34 @@ static func body_key(looks: Dictionary) -> String:
 		clampi(int(looks.get("fingers", 4)), 2, MAX_FINGERS), 1 if looks.get("fur", false) else 0]
 
 
-## Для экрана загрузки: какая доля листов этих гавриков готова (0..1); недостающие заказывает.
-## 1 — готово или 3D нет (выключено, нет видеокарты, не вышло).
-static func load_progress(all_looks: Array) -> float:
+## Доля точных листов возле камеры. Если снять отдельный слой не удалось, используем готовый
+## похожий слой; при отсутствии 3D (настройки или ошибка драйвера) загрузку не задерживаем.
+static func load_progress(all_looks: Array, poses: Array[String] = []) -> float:
 	var m := shared
-	if not enabled or m == null or (not m.is_baked and status != "готовится…"):
+	if not enabled or m == null or m.prepared != null or all_looks.is_empty():
 		return 1.0
 	if not m.is_baked:
-		return 0.0
-	# Ждём только то, без чего гаврика не нарисовать моделью (тело и лицо — хоть похожие, см.
-	# _stand_in); точные листы снимаются дальше, уже в игре, и подменяются по мере готовности.
+		return 0.0 if m._starting else 1.0
 	var need := {}
-	for looks: Dictionary in all_looks:
-		for l in layers_of(looks):
-			if not m.sheets.has(l[0]) and not m._failed.has(l[0]):
-				m._want(l[0])
-			if l[0].begins_with("body/") or l[0].begins_with("face/"):
+	for i in all_looks.size():
+		var looks: Dictionary = all_looks[i]
+		for layer in layers_of(looks):
+			need[layer[0]] = true
+		if i >= poses.size():
+			continue
+		var pose := poses[i]
+		if pose.ends_with("|sad"):
+			for l in layers_of(looks, true):
 				need[l[0]] = true
-	if need.is_empty():
-		return 1.0
+		var tool := tool_of(pose)
+		if TOOL_POSES.has(tool) and base_pose(pose) in TOOL_POSES[tool]:
+			need[tool_key(looks, tool)] = true
 	var have := 0
 	for key: String in need:
-		if m._stand_in(key) != "":
+		if m.sheets.has(key) or m._failed.has(key):
 			have += 1
+		else:
+			m._want(key, true)
 	return float(have) / need.size()
 
 
@@ -418,11 +427,15 @@ func _ready() -> void:
 		is_baked = true
 		baked.emit.call_deferred()
 		return
+	_starting = true
+	status = "готовится…"
 	_start.call_deferred()
 
 
 ## Сначала — тела всех форм и обычное лицо: без них 3D не включаем.
 func _start() -> void:
+	if not is_inside_tree():
+		return
 	var base: Array[String] = []
 	for s in MODELS:
 		base.append("body/%d/0/4/0" % s)
@@ -434,6 +447,8 @@ func _start() -> void:
 		var ok := true
 		for key in base:
 			var sheet = await _sheet(key, attempt)
+			if not is_inside_tree():
+				return
 			if sheet == null:
 				ok = false
 				break
@@ -441,14 +456,18 @@ func _start() -> void:
 		if ok and await _selftest():
 			status = "готово"
 			is_baked = true
+			_starting = false
 			_baked_once = true
 			baked.emit()
 			_pump()
+			return
+		if not is_inside_tree():
 			return
 		if ok:
 			_error = status
 		status = _error
 		sheets.clear()
+	_starting = false
 	push_warning("ModelSprites: " + status)
 
 
@@ -478,6 +497,12 @@ func _pump() -> void:
 		if sheets.has(key) or _failed.has(key):
 			continue
 		var sheet = await _sheet(key, 0)
+		if not is_inside_tree():
+			return
+		if sheet == null and loading:
+			sheet = await _sheet(key, 1)
+			if not is_inside_tree():
+				return
 		if sheet == null:
 			_failed[key] = true
 			push_warning("ModelSprites: лист %s: %s" % [key, _error])
@@ -487,8 +512,18 @@ func _pump() -> void:
 	_busy = false
 
 
-## Лист key: с диска, если уже снимали этой версией, иначе снять и сохранить.
+static func bundled_sheet_path(key: String) -> String:
+	return "res://assets/models/sheets/%s.res" % key.replace("/", "_")
+
+
+## Берём готовый лист из APK или кэша. Редкие варианты снимаем и сохраняем на устройстве.
 func _sheet(key: String, attempt: int):
+	if attempt == 0 and use_bundled_sheets and detail == 1.0 and test_models.is_empty() and face1_tune.is_empty():
+		var path := bundled_sheet_path(key)
+		if ResourceLoader.exists(path):
+			var atlas := ResourceLoader.load(path)
+			if atlas != null and atlas.has_meta("sheet"):
+				return atlas.get_meta("sheet")
 	var cached = _load_cached(key)
 	if cached != null:
 		return cached
@@ -496,7 +531,7 @@ func _sheet(key: String, attempt: int):
 
 
 static func _cache_path(key: String) -> String:
-	var tag := "%s_%s_%s" % [CACHE_VER, str(ProjectSettings.get_setting("application/config/version", "")), str(detail)]
+	var tag := "%s_%s" % [CACHE_VER, str(detail)]
 	return CACHE_DIR.path_join((tag + "_" + key).replace("/", "_").replace(".", "-"))
 
 
@@ -594,9 +629,12 @@ func _bake(key: String, attempt: int):
 	var parts := []
 	var frames := {}
 	var prepared_at := Time.get_ticks_usec()
+	var budget := LOAD_BUDGET_US if loading else PREPARE_BUDGET_US
 	for i in names.size():
-		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= budget:
 			await get_tree().process_frame
+			if not is_inside_tree():
+				return null
 			prepared_at = Time.get_ticks_usec()
 		var pose: Dictionary = POSES[names[i]]
 		var front: bool = pose.get("front", false)
@@ -689,6 +727,8 @@ func _bake(key: String, attempt: int):
 						parts.append([_dup(body), _fx(4, false, Color(0.92, 0.92, 0.92), prm), _fx(4, true, Color(1, 1, 0), prm)])
 			"face":
 				var face := await _face_parts(model, face_meshes, int(p[1]), int(p[2]), closed, p[3] == "1", p[5] == "1", face_style, front)
+				if not is_inside_tree():
+					return null
 				parts.append_array(face[0])
 				eye_pts = face[1]
 				eye_r = face[2]
@@ -751,6 +791,8 @@ func _bake(key: String, attempt: int):
 		(pt[0] as MeshInstance3D).material_override = pt[1]
 		(pt[0] as MeshInstance3D).visible = true
 	var colors := await _shots(stages, 2 + attempt * 2)
+	if not is_inside_tree():
+		return null
 	for pt in parts:
 		(pt[0] as MeshInstance3D).material_override = pt[2]
 	for st in stages:
@@ -760,11 +802,15 @@ func _bake(key: String, attempt: int):
 		env.background_color = Color.BLACK
 		env.ambient_light_energy = 0.0
 	var masks := await _shots(stages, 2 + attempt * 2, true)
+	if not is_inside_tree():
+		return null
 	var img := Image.create_empty(COLS * cell.x * 2, rows * cell.y, false, Image.FORMAT_RGBA8)
 	prepared_at = Time.get_ticks_usec()
 	for i in names.size():
-		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+		if is_baked and i > 0 and Time.get_ticks_usec() - prepared_at >= budget:
 			await get_tree().process_frame
+			if not is_inside_tree():
+				return null
 			prepared_at = Time.get_ticks_usec()
 		for half in 2:
 			var src: Image = colors[i] if half == 0 else masks[i]
@@ -789,6 +835,8 @@ func _bake(key: String, attempt: int):
 			return null
 	if kind == "face":
 		img = await _unpremul(img)
+		if not is_inside_tree():
+			return null
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 	_save_cached(key, img, {"ppm": ppm, "frames": frames})
@@ -800,11 +848,12 @@ func _bake(key: String, attempt: int):
 func _unpremul(img: Image) -> Image:
 	var full_size := img.get_size()
 	var area := full_size
-	if is_baked:
+	var tiled := is_baked and not loading
+	if tiled:
 		# Правая половина — маска, её не надо обрабатывать. Лицо собираем по плиткам.
 		area.x /= 2
 	var vp := SubViewport.new()
-	vp.size = area.min(FACE_TILE) if is_baked else area
+	vp.size = area.min(FACE_TILE) if tiled else area
 	vp.transparent_bg = false
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
@@ -853,13 +902,15 @@ void fragment() {
 	mat.set_shader_parameter("tile_scale", Vector2(vp.size) * px)
 	rect.material = mat
 	vp.add_child(rect)
-	var out: Image = img.duplicate() if is_baked else img
+	var out: Image = img.duplicate() if tiled else img
 	for y in range(0, area.y, vp.size.y):
 		for x in range(0, area.x, vp.size.x):
 			var corner := Vector2i(x, y)
 			mat.set_shader_parameter("tile_offset", Vector2(corner) * px)
 			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 			await RenderingServer.frame_post_draw
+			if not is_inside_tree():
+				return img
 			var tile := vp.get_texture().get_image()
 			if tile == null or tile.is_empty():
 				vp.queue_free()
@@ -873,7 +924,7 @@ void fragment() {
 ## Снять кадры окон порциями. Повторная попытка может дать драйверу больше кадров.
 func _shots(stages: Array, wait: int, release := false) -> Array:
 	var out := []
-	var batch := SHOTS_DURING_PLAY if is_baked else SHOTS_DURING_LOAD
+	var batch := SHOTS_DURING_LOAD if loading or not is_baked else SHOTS_DURING_PLAY
 	var once := is_baked and wait == 2
 	for from in range(0, stages.size(), batch):
 		var part := stages.slice(from, from + batch)
@@ -881,6 +932,8 @@ func _shots(stages: Array, wait: int, release := false) -> Array:
 			(st[0] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE if once else SubViewport.UPDATE_ALWAYS
 		for i in (1 if once else wait):
 			await RenderingServer.frame_post_draw
+			if not is_inside_tree():
+				return []
 		for st in part:
 			var vp: SubViewport = st[0]
 			vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -913,6 +966,8 @@ func _selftest() -> bool:
 	vp.add_child(node)
 	for i in 3:
 		await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return false
 	var img := vp.get_texture().get_image()
 	vp.queue_free()
 	if img == null or img.is_empty():
@@ -1265,6 +1320,8 @@ func face1_normal(x: float, y: float) -> Vector3:
 ## shade — цвет в точке (для перехода цвета; материал — _paint_vc).
 ## off — сдвиг готовой фигуры (цвет shade считается до сдвига).
 func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off := Vector2.ZERO) -> ArrayMesh:
+	if not is_inside_tree():
+		return null
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var idx := Geometry2D.triangulate_polygon(poly)
@@ -1273,10 +1330,13 @@ func _sticker(poly: PackedVector2Array, lift: float, shade := Callable(), off :=
 		stack.append([poly[idx[i]], poly[idx[i + 1]], poly[idx[i + 2]]])
 	# Изгиб сетки дорогой даже для одной позы: разбиваем и саму сборку сетки.
 	var prepared_at := Time.get_ticks_usec()
+	var budget := LOAD_BUDGET_US if loading else PREPARE_BUDGET_US
 	var triangles := 0
 	while not stack.is_empty():
-		if is_baked and triangles % 64 == 0 and Time.get_ticks_usec() - prepared_at >= PREPARE_BUDGET_US:
+		if is_baked and triangles % 64 == 0 and Time.get_ticks_usec() - prepared_at >= budget:
 			await get_tree().process_frame
+			if not is_inside_tree():
+				return null
 			prepared_at = Time.get_ticks_usec()
 		triangles += 1
 		var t: Array = stack.pop_back()

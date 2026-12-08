@@ -172,6 +172,29 @@ func _ready() -> void:
 	_overlay.draw.connect(_draw_overlay)
 
 
+func set_model_loading(loading: bool) -> void:
+	_models.loading = loading
+
+
+func model_load_progress() -> float:
+	if not ModelSprites.enabled:
+		return 1.0
+	var camera := view.camera
+	var half := get_viewport_rect().size * 0.5 / camera.zoom
+	var center := view.to_local(camera.get_screen_center_position())
+	# Небольшой запас вокруг экрана: гаврики у края могут войти в кадр со следующего шага.
+	var region := Rect2(center - half, half * 2.0).grow(TILE * 3.0)
+	var looks := []
+	var poses: Array[String] = []
+	for u in colony.units:
+		if u.genome.is_empty() or not region.has_point(view.cell_to_local(u.cell())):
+			continue
+		var node: CreatureSprite = _nodes.get(u.id)
+		looks.append(node.looks if node != null else Genetics.looks(u.genome))
+		poses.append(node.pose if node != null else "")
+	return ModelSprites.load_progress(looks, poses)
+
+
 func _process(delta: float) -> void:
 	if colony == null:
 		return

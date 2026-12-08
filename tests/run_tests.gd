@@ -155,6 +155,7 @@ func _initialize() -> void:
 	test_old_metal_to_ore()
 	test_tunnel_at_mine_ceiling()
 	test_save_roundtrip()
+	test_model_loading_progress()
 	test_environment()
 	test_generation_speed()
 	print("\nИтого: %d пройдено, %d провалено" % [_passed, _failed])
@@ -167,6 +168,36 @@ func check(cond: bool, what: String) -> void:
 	else:
 		_failed += 1
 		printerr("ПРОВАЛ: " + what)
+
+
+func test_model_loading_progress() -> void:
+	var previous := ModelSprites.shared
+	var previous_status := ModelSprites.status
+	var previous_enabled := ModelSprites.enabled
+	var models := ModelSprites.new()
+	ModelSprites.shared = models
+	ModelSprites.status = "готово" # Статус остался от фона главного меню.
+	ModelSprites.enabled = true
+	var looks := {"shape": CreatureArt.Shape.TRIANGLE, "eyes": 2, "female": true, "hair": true}
+	models._starting = true
+	check(ModelSprites.load_progress([looks]) == 0.0, "статус меню не открывает игровой мир до моделей")
+	models._starting = false
+	check(ModelSprites.load_progress([looks]) == 1.0, "при сбое 3D мир всё равно можно открыть")
+	models.is_baked = true
+	models._busy = true
+	models.sheets[ModelSprites.body_key(looks)] = {}
+	models.sheets["face/1/0/0/10/0"] = {}
+	var poses: Array[String] = ["idle|sad"]
+	check(ModelSprites.load_progress([looks], poses) < 1.0, "похожее лицо не считается точно готовой моделью")
+	models.sheets["face/2/0/1/10/0"] = {}
+	models.sheets["face/2/0/1/10/1"] = {}
+	check(ModelSprites.load_progress([looks], poses) < 1.0, "экран ждёт детали внешности")
+	models.sheets["hair"] = {}
+	check(ModelSprites.load_progress([looks], poses) == 1.0, "загрузка завершается с точными листами")
+	ModelSprites.shared = previous
+	ModelSprites.status = previous_status
+	ModelSprites.enabled = previous_enabled
+	models.free()
 
 
 func test_hash_range() -> void:

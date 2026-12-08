@@ -111,6 +111,7 @@ var _tool_lock := {}
 var _room_purpose := 0
 var _menu: PanelContainer
 var _menu_load: Button
+var _pause_btn: IconButton
 var _ad_privacy: Button
 var _reward_button: Button
 var _reward_show: Callable
@@ -520,6 +521,12 @@ func _build_bottom(box: VBoxContainer) -> void:
 	bar.add_child(worlds)
 	var home := IconButton.make("home", "К базе")
 	bar.add_child(home)
+	_pause_btn = IconButton.make("pause", "Пауза")
+	_pause_btn.toggle_mode = true
+	_pause_btn.toggled.connect(func(paused: bool) -> void:
+		_pause_btn.glyph = "play" if paused else "pause"
+		_pause_btn.set_caption("Продолжить" if paused else "Пауза"))
+	bar.add_child(_pause_btn)
 	var menu := IconButton.make("menu", "Меню")
 	bar.add_child(menu)
 	home.pressed.connect(func() -> void: home_pressed.emit())
@@ -528,6 +535,10 @@ func _build_bottom(box: VBoxContainer) -> void:
 		close_overlays()
 		_menu_load.visible = not world_id.is_empty()
 		_menu.visible = open)
+
+
+func game_paused() -> bool:
+	return _pause_btn.button_pressed
 
 
 ## Раздел окна: цветная плашка (значок, заголовок, черта, пояснение) над тёмной подложкой

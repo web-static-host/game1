@@ -178,9 +178,6 @@ func _ready() -> void:
 var _loader: LoadingScreen = null
 var _loader_base := 0.0
 var _loader_frames := 0
-var _loader_t := 0
-## Дольше этого (мс) экран загрузки не держим, даже если 3D-модели ещё снимаются.
-const LOADER_MAX_MS := 40000
 
 
 func _loading_begin(text: String, base: float) -> void:
@@ -192,31 +189,28 @@ func _loading_begin(text: String, base: float) -> void:
 	_loader.set_progress(base, text)
 	_loader_base = base
 	_loader_frames = 0
-	_loader_t = Time.get_ticks_msec()
 	world_view.fast_load = true
+	world_view.units_layer.set_model_loading(true)
 
 
 ## true — ещё грузимся (игру не считаем).
 func _loading_tick() -> bool:
 	if _loader == null:
 		return false
-	# Мир на экране и 3D-модели гавриков (снимаются по одной — пока не готовы, гаврики рисованные).
 	var rw := world_view.load_progress()
-	var looks := []
-	for u in colony.units:
-		looks.append(Genetics.looks(u.genome))
-	var rm := ModelSprites.load_progress(looks)
-	_loader.set_progress(lerpf(_loader_base, 1.0, rw * 0.6 + rm * 0.4))
-	var r := minf(rw, rm)
-	if Time.get_ticks_msec() - _loader_t > LOADER_MAX_MS:
-		r = 1.0
-	if r >= 1.0:
-		_loader_frames += 1
-		# Пара кадров — дорисовать края кусков, постройки и гавриков.
-		if _loader_frames >= 3:
-			_loader.finish()
-			_loader = null
-			world_view.fast_load = false
+	var rm := world_view.units_layer.model_load_progress()
+	var text := "Подготовка моделей гавриков" if rw >= 1.0 and rm < 1.0 else ""
+	_loader.set_progress(lerpf(_loader_base, 1.0, rw * 0.6 + rm * 0.4), text)
+	if rw < 1.0 or rm < 1.0:
+		_loader_frames = 0
+		return true
+	_loader_frames += 1
+	# Дать миру отрисовать готовые листы до того, как заставка станет прозрачной.
+	if _loader_frames >= 3:
+		_loader.finish()
+		_loader = null
+		world_view.fast_load = false
+		world_view.units_layer.set_model_loading(false)
 	return true
 
 
@@ -309,7 +303,7 @@ func _process(delta: float) -> void:
 		return
 	# Большие паузы (сворачивание) учитываются как оффлайн, а не через delta.
 	# Открыто меню — игра на паузе.
-	var dt := 0.0 if _away or hud.menu_open() or _rewarded_ads.showing else minf(delta, 0.25)
+	var dt := 0.0 if _simulation_paused() else minf(delta, 0.25)
 	# Время идёт во всех мирах сразу; ракеты летят.
 	var want: float = dt * SPEEDS[_speed_idx]
 	# Симуляция не съедает кадр: если на большой колонии шаг дороже бюджета, игра идёт
@@ -364,6 +358,10 @@ func _process(delta: float) -> void:
 			_save()
 
 
+func _simulation_paused() -> bool:
+	return _away or hud.game_paused() or hud.menu_open() or _rewarded_ads.showing
+
+
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -373,7 +371,8 @@ func _notification(what: int) -> void:
 				_away = true
 				if bool(Settings.get_value("save_on_exit")):
 					_save()
-				_paused_at = 0.0 if _rewarded_ads != null and _rewarded_ads.showing else Time.get_unix_time_from_system()
+				var already_paused := (hud != null and hud.game_paused()) or (_rewarded_ads != null and _rewarded_ads.showing)
+				_paused_at = 0.0 if already_paused else Time.get_unix_time_from_system()
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
 			if world != null and _away:
 				_away = false
@@ -503,7 +502,7 @@ func _hook(e: Dictionary) -> void:
 
 
 func _sounds_on(c: Colony) -> bool:
-	return _audio.enabled and c == colony and not c.offline and not _away and _loader == null and not hud.menu_open() and not _rewarded_ads.showing
+	return _audio.enabled and c == colony and not c.offline and _loader == null and not _simulation_paused()
 
 
 func _on_arrived(planet: String, c: Colony, new_world: bool) -> void:
@@ -4091,7 +4090,7 @@ func _update_sky(delta := 0.0) -> void:
 		_sky_ground = lerpf(_sky_ground, low, 1.0 - exp(-delta * 8.0))
 	m.set_shader_parameter("ground_alt", -_sky_ground)
 	var sky_fraction := clampf((_sky_ground - top_y) / maxf(1.0, bottom_y - top_y), 0.0, 1.0)
-	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _away and not hud.menu_open() and not _rewarded_ads.showing else 0.0)
+	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _simulation_paused() else 0.0)
 	world_view.set_season(colony.is_winter(), month)
 	# Ночью мир чуть темнее.
 	_night.color = Color(0.62, 0.66, 0.85).lerp(Color.WHITE, light)
