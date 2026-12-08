@@ -1,4 +1,4 @@
-"""Build the in-game sound effects and the seamless wind loop."""
+"""Build the in-game sound effects."""
 
 import wave
 from pathlib import Path
@@ -45,6 +45,12 @@ def save(name, sound, peak):
         file.writeframes(data.tobytes())
 
 
+def chime(seconds, pitch, decay):
+    t = np.arange(round(seconds * RATE)) / RATE
+    wave_shape = np.sin(2 * np.pi * pitch * t) + 0.30 * np.sin(2 * np.pi * pitch * 2.08 * t)
+    return wave_shape * np.minimum(1, t / 0.007) * np.exp(-t / decay) * np.minimum(1, (seconds - t) / 0.025)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     save("pickaxe", mix(0.24,
@@ -61,10 +67,25 @@ def main():
     phase = 2 * np.pi * (620 * t + 510 * t**2)
     buzzer = (np.sin(phase) + 0.22 * np.sin(3 * phase)) * np.minimum(1, t / 0.025) * np.maximum(0, 1 - t / 0.18)
     save("alert", mix(0.44, (0.0, 0.85, buzzer), (0.23, 1.0, buzzer)), 0.60)
-    wind = noise(10.0, 90, 950) + 0.23 * noise(10.0, 750, 2300)
-    t = np.arange(wind.size) / RATE
-    gusts = 0.72 + 0.17 * np.sin(2 * np.pi * t / 10) + 0.08 * np.sin(2 * np.pi * t / 2.5)
-    save("wind", wind * gusts, 0.5)
+    save("dig_soil", mix(0.20,
+        (0.0, 1.0, hit(0.13, 90, 1300, 0.040, ((129, 0.42, 0.019),))),
+        (0.040, 0.38, hit(0.14, 220, 3200, 0.055))), 0.68)
+    save("dig_stone", mix(0.22,
+        (0.0, 1.0, hit(0.16, 300, 4100, 0.022, ((830, 0.44, 0.025), (1310, 0.28, 0.017)))),
+        (0.046, 0.31, hit(0.16, 480, 3000, 0.035))), 0.72)
+    save("hammer", hit(0.16, 100, 2100, 0.022, ((215, 0.85, 0.025), (452, 0.30, 0.019))), 0.73)
+    save("chop", mix(0.22,
+        (0.0, 1.0, hit(0.13, 220, 4700, 0.024, ((340, 0.63, 0.016),))),
+        (0.034, 0.32, hit(0.18, 1100, 5100, 0.038))), 0.72)
+    save("boulder", mix(0.24,
+        (0.0, 1.0, hit(0.13, 260, 5300, 0.022, ((559, 0.51, 0.03), (1060, 0.26, 0.022)))),
+        (0.052, 0.43, hit(0.18, 280, 2500, 0.042))), 0.72)
+    save("discovery", mix(0.46, (0.0, 1.0, chime(0.34, 900, 0.10)),
+        (0.12, 0.63, chime(0.33, 1430, 0.10))), 0.63)
+    save("research", mix(0.56, (0.0, 0.77, chime(0.36, 440, 0.10)),
+        (0.10, 0.88, chime(0.36, 550, 0.10)), (0.18, 1.0, chime(0.37, 735, 0.14))), 0.65)
+    save("warning", mix(0.31, (0.0, 0.7, chime(0.21, 505, 0.047)),
+        (0.10, 1.0, chime(0.21, 410, 0.055))), 0.58)
 
 
 if __name__ == "__main__":

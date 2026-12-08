@@ -831,11 +831,17 @@ func affect_unit(u: Unit, dt: float) -> void:
 		_hurt_check(u, "задохнулся(лась) метаном")
 	var t := temperature(c)
 	var hot := heat_limit(u)
+	var cold := Colony.cold_limit(u)
+	var extreme := -1 if t < cold else (1 if t > hot else 0)
+	if extreme != 0 and u.temperature_notice != extreme:
+		u.temperature_notice = extreme
+		colony.advisory.emit()
+	elif t >= cold + 1.0 and t <= hot - 1.0:
+		u.temperature_notice = 0
 	if t > hot:
 		u.health -= minf(20.0, (t - hot) / 8.0) * dt
 		_warn_once("hot%d" % u.id, "%s: невыносимая жара (%d °C) — нужна вентиляция" % [u.name, roundi(t)], "warning", u.cell())
 		_hurt_check(u, "погиб(ла) от жары")
-	var cold := Colony.cold_limit(u)
 	if t < cold:
 		# −8 °C без тепла: около 0,2 здоровья в секунду — сон в холодном доме не спасает.
 		u.health -= minf(2.0, (cold - t) / 40.0) * dt

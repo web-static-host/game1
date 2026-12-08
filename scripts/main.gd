@@ -28,6 +28,7 @@ var world_view: WorldView
 var camera: CameraController
 var hud: Hud
 var _audio: GameAudio
+var _audio_ready := false
 var _rewarded_ads: RewardedAds
 var mode := Hud.Mode.LOOK
 var _sky: ColorRect
@@ -189,6 +190,7 @@ func _loading_begin(text: String, base: float) -> void:
 	_loader.set_progress(base, text)
 	_loader_base = base
 	_loader_frames = 0
+	_audio_ready = false
 	world_view.fast_load = true
 	world_view.units_layer.set_model_loading(true)
 
@@ -211,6 +213,7 @@ func _loading_tick() -> bool:
 		_loader = null
 		world_view.fast_load = false
 		world_view.units_layer.set_model_loading(false)
+		_audio_ready = true
 	return true
 
 
@@ -249,6 +252,7 @@ func _build_scene() -> void:
 	world_view = WorldView.new()
 	add_child(world_view)
 	world_view.setup(world, colony, camera)
+	world_view.units_layer.tool_contact.connect(_on_tool_contact)
 	_audio = GameAudio.new()
 	add_child(_audio)
 
@@ -480,9 +484,15 @@ func _hook(e: Dictionary) -> void:
 	var c: Colony = e["colony"]
 	var planet: String = e["planet"]
 	c.secret_found.connect(func(t: String, text: String) -> void: hud.show_message(t, text))
-	c.block_dug.connect(func(cell: Vector2i, _material: int, _from: Vector2) -> void:
+	c.finding_discovered.connect(func(key: String) -> void:
+		if universe.register_finding(key) and _can_play_audio(c):
+			_audio.discovery())
+	c.research_finished.connect(func() -> void:
+		if _can_play_audio(c):
+			_audio.research())
+	c.advisory.connect(func() -> void:
 		if _sounds_on(c):
-			_audio.dig_at(world_view.to_global(world_view.cell_to_local(cell))))
+			_audio.warning())
 	c.cargo_delivered.connect(func(cell: Vector2i) -> void:
 		if _sounds_on(c):
 			_audio.deliver_at(world_view.to_global(world_view.cell_to_local(cell))))
@@ -502,7 +512,31 @@ func _hook(e: Dictionary) -> void:
 
 
 func _sounds_on(c: Colony) -> bool:
-	return _audio.enabled and c == colony and not c.offline and _loader == null and not _simulation_paused()
+	return c == colony and _can_play_audio(c)
+
+
+func _can_play_audio(c: Colony) -> bool:
+	return _audio_ready and _audio.enabled and not c.offline and not _simulation_paused()
+
+
+func _on_tool_contact(task: int, cell: Vector2i) -> void:
+	if not _sounds_on(colony):
+		return
+	var effect := "hammer"
+	if task == Unit.Task.DIG:
+		var material := world.get_mat(cell.x, cell.y)
+		if not Mat.is_diggable(material):
+			return
+		effect = GameAudio.digging_sound(material)
+	elif task == Unit.Task.HARVEST:
+		match world.feature_at(cell.x):
+			WorldGen.FEATURE_TREE:
+				effect = "axe"
+			WorldGen.FEATURE_BOULDER:
+				effect = "boulder"
+			_:
+				return
+	_audio.impact_at(effect, world_view.to_global(world_view.cell_to_local(cell) + Vector2.ONE * (ChunkView.TILE * 0.5)))
 
 
 func _on_arrived(planet: String, c: Colony, new_world: bool) -> void:
@@ -536,6 +570,7 @@ func _switch_world(planet: String) -> void:
 	world_view = WorldView.new()
 	add_child(world_view)
 	world_view.setup(world, colony, camera)
+	world_view.units_layer.tool_contact.connect(_on_tool_contact)
 	world_view.focus_cell(_cameras.get(planet, colony.home + Vector2i(0, -3)))
 	_loading_begin("Загрузка: %s" % Planet.planet_name(planet), 0.15)
 	_sky_ground = NAN
@@ -4089,8 +4124,6 @@ func _update_sky(delta := 0.0) -> void:
 	elif moving:
 		_sky_ground = lerpf(_sky_ground, low, 1.0 - exp(-delta * 8.0))
 	m.set_shader_parameter("ground_alt", -_sky_ground)
-	var sky_fraction := clampf((_sky_ground - top_y) / maxf(1.0, bottom_y - top_y), 0.0, 1.0)
-	_audio.update_wind(delta, sky_fraction if _planet == "earth" and not _simulation_paused() else 0.0)
 	world_view.set_season(colony.is_winter(), month)
 	# Ночью мир чуть темнее.
 	_night.color = Color(0.62, 0.66, 0.85).lerp(Color.WHITE, light)

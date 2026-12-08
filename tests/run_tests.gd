@@ -156,6 +156,7 @@ func _initialize() -> void:
 	test_tunnel_at_mine_ceiling()
 	test_save_roundtrip()
 	test_model_loading_progress()
+	test_action_sound_events()
 	test_environment()
 	test_generation_speed()
 	print("\nИтого: %d пройдено, %d провалено" % [_passed, _failed])
@@ -198,6 +199,58 @@ func test_model_loading_progress() -> void:
 	ModelSprites.status = previous_status
 	ModelSprites.enabled = previous_enabled
 	models.free()
+
+
+func test_action_sound_events() -> void:
+	var sprite := UnitLayer.CreatureSprite.new()
+	var worker := Unit.new()
+	worker.task = Unit.Task.DIG
+	worker.anim = 0.55 * 0.40
+	check(not sprite.crossed_strike(worker, true), "замах не звучит")
+	worker.anim = 0.55 * 0.50
+	check(sprite.crossed_strike(worker, true), "звук срабатывает на контакте")
+	check(not sprite.crossed_strike(worker, true), "звук не повторяется в той же позе")
+	worker.anim = 0.55 * 1.40
+	sprite.crossed_strike(worker, true)
+	worker.anim = 0.55 * 1.50
+	check(not sprite.crossed_strike(worker, false), "прерванный замах не звучит")
+	check(not sprite.crossed_strike(worker, true), "возобновление работы в нижней позе не даёт ложного удара")
+	sprite.free()
+
+	var colony := _new_colony(31)
+	colony.start_new(0)
+	var universe := Universe.new()
+	var discoveries: Array[String] = []
+	colony.finding_discovered.connect(func(key: String) -> void:
+		if universe.register_finding(key):
+			discoveries.append(key))
+	colony.note_discovery(Mat.COPPER_ORE, Vector2i.ZERO)
+	colony.note_discovery(Mat.COPPER_ORE, Vector2i.ONE)
+	colony.note_discovery(Mat.IRON_ORE, Vector2i.ONE)
+	check(discoveries.size() == 2, "разные первые находки звучат, повторная залежь молчит")
+	var restored := Universe.new()
+	restored.load_dict(universe.to_dict({}))
+	check(not restored.register_finding(Colony.finding_id(Mat.COPPER_ORE)), "найденное помнится после сохранения")
+	var old_save := Universe.new()
+	old_save.add_world("earth", colony.world, colony)
+	old_save.load_dict({})
+	check(not old_save.register_finding(Colony.finding_id(Mat.IRON_ORE)), "из старых сохранений восстанавливаются открытия")
+
+	var warnings := [0]
+	colony.advisory.connect(func() -> void: warnings[0] += 1)
+	colony._food_warning_tick()
+	check(warnings[0] == 0, "новая колония не получает предупреждение о пустом амбаре сразу")
+	colony.inventory["food"] = 100
+	colony._food_warning_tick()
+	colony.inventory["food"] = 0
+	colony._food_warning_tick()
+	colony._food_warning_tick()
+	check(warnings[0] == 1, "предупреждение о еде звучит при первом истощении запаса")
+	colony.inventory["food"] = 100
+	colony._food_warning_tick()
+	colony.inventory["food"] = 0
+	colony._food_warning_tick()
+	check(warnings[0] == 2, "после пополнения запасов предупреждение снова работает")
 
 
 func test_hash_range() -> void:

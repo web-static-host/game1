@@ -3518,11 +3518,13 @@ func _draw_dig_progress() -> void:
 			continue
 		var c := u.target
 		var phase := UnitLayer.strike_phase(u)
+		var contact_now := phase >= UnitLayer.STRIKE_CONTACT and phase < UnitLayer.STRIKE_RELEASE
+		var impact := inverse_lerp(UnitLayer.STRIKE_CONTACT, UnitLayer.STRIKE_RELEASE, phase)
 		if u.task in [Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR]:
-			if _vis.has_point(u.cell()) and phase >= 0.45 and phase < 0.66:
+			if _vis.has_point(u.cell()) and contact_now:
 				var hand := view.cell_to_local(Vector2i.ZERO) + (u.pos + Vector2(0.5, 0.65)) * TILE
 				_impact_chips(hand + Vector2(u.facing * 22, -9), Vector2(-u.facing, -0.5),
-					Color(0.86, 0.67, 0.40), (phase - 0.45) / 0.21, u.id)
+					Color(0.86, 0.67, 0.40), impact, u.id)
 			continue
 		if u.task != Unit.Task.DIG or not _vis.has_point(c) or seen.has(c):
 			continue
@@ -3552,9 +3554,9 @@ func _draw_dig_progress() -> void:
 			for j in pts.size():
 				pts[j].y += 1.3
 			_c.draw_polyline(pts, Color(0.91, 0.72, 0.51, 0.39), 0.85)
-		if phase >= 0.45 and phase < 0.66:
+		if contact_now:
 			var hit_color := ChunkView.rock_color(colony.world.get_mat(c.x, c.y), 0.5).lightened(0.32)
-			_impact_chips(contact, toward, hit_color, (phase - 0.45) / 0.21, salt)
+			_impact_chips(contact, toward, hit_color, impact, salt)
 		var bar := Rect2(r.position.x + 3, r.end.y - 7, r.size.x - 6, 5)
 		_c.draw_rect(bar, BAR_BG)
 		_c.draw_rect(Rect2(bar.position, Vector2(bar.size.x * t, bar.size.y)), BAR)

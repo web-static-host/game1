@@ -55,6 +55,11 @@ const TOOLS := {
 	Unit.Task.SUPPORT: "hammer", Unit.Task.CRAFT: "hammer", Unit.Task.HARVEST: "axe", Unit.Task.FARM: "can",
 	Unit.Task.RESEARCH: "flask", Unit.Task.FISH: "rod",
 }
+const STRIKE_TASKS := [Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.HARVEST]
+# Поза контакта и начало разлёта щепок/крошки.
+const STRIKE_CONTACT := 0.45
+const STRIKE_RELEASE := 0.65
+signal tool_contact(task: int, cell: Vector2i)
 
 var view: WorldView
 var colony: Colony
@@ -98,6 +103,20 @@ class CreatureSprite:
 	var _foot := Vector2.ZERO
 	var _lift_x := NAN
 	var _lift_sliding := false
+	var _strike_task := Unit.Task.NONE
+	var _strike_target := Vector2i.ZERO
+	var _strike_cycle := -1
+
+	func crossed_strike(u: Unit, swinging: bool) -> bool:
+		if not swinging:
+			_strike_task = Unit.Task.NONE
+			return false
+		var cycle := floori(UnitLayer.strike_clock(u) - UnitLayer.STRIKE_CONTACT)
+		var crossed := _strike_task == u.task and _strike_target == u.target and cycle > _strike_cycle
+		_strike_task = u.task
+		_strike_target = u.target
+		_strike_cycle = cycle
+		return crossed
 
 	func walk_frame(x: float, face: float, stride: float) -> int:
 		var travel := (x - _walk_x) * face
@@ -431,9 +450,12 @@ func _place(u: Unit, node: CreatureSprite, delta: float) -> void:
 		node._lift_sliding = u.lift_id != 0 or not is_equal_approx(lift_x, world_x)
 	node._foot = foot
 	var sc := _scale(u)
-	var pose := _pose(u)
 	var face := _facing(u)
 	var to_spot := float(_spread_face.get(u.id, 0.0)) != 0.0
+	var tool: String = TOOLS.get(u.task, "") if u.state == Unit.State.WORK and not to_spot else ""
+	if not tool.is_empty() and u.task == Unit.Task.HARVEST:
+		tool = _harvest_tool(u)
+	var pose := _pose(u, tool)
 	if to_spot:
 		# Идёт к своему месту в комнате.
 		pose = "walk"
@@ -448,11 +470,13 @@ func _place(u: Unit, node: CreatureSprite, delta: float) -> void:
 	else:
 		node.stop_walk()
 	var sad := u.satiety < 25.0 or u.energy < 15.0 or u.health < 40.0
-	var tool: String = TOOLS.get(u.task, "") if u.state == Unit.State.WORK and not to_spot else ""
 	var craft := _craft_look(u)
 	if not craft.is_empty() and not tool.is_empty():
 		tool = craft[0]
 	node.set_pose(pose + ("@" + tool if not tool.is_empty() else "") + ("|sad" if sad else ""))
+	var swinging := pose.begins_with("work") and not tool.is_empty() and u.task in STRIKE_TASKS
+	if node.crossed_strike(u, swinging) and pose == "work2":
+		tool_contact.emit(u.task, u.target)
 	node.rotation = 0.0
 	node.position = foot
 	if pose == "sleep":
@@ -505,8 +529,21 @@ func _facing(u: Unit) -> float:
 
 ## Замах дольше удара. Один ритм для рук, инструмента и частиц в точке контакта.
 static func strike_phase(u: Unit) -> float:
+	return fposmod(strike_clock(u), 1.0)
+
+
+static func strike_clock(u: Unit) -> float:
 	var period := 0.55 if u.task == Unit.Task.DIG else 0.66
-	return fposmod(u.anim / period + u.id * 0.173, 1.0)
+	return u.anim / period + u.id * 0.173
+
+
+func _harvest_tool(u: Unit) -> String:
+	match colony.world.feature_at(u.target.x):
+		WorldGen.FEATURE_TREE:
+			return "axe"
+		WorldGen.FEATURE_BOULDER:
+			return "pickaxe"
+	return ""
 
 
 static func _climbing(u: Unit) -> bool:
@@ -517,7 +554,7 @@ static func _climbing(u: Unit) -> bool:
 		and (u.path_i == 0 or next.x == u.path[u.path_i - 1].x)
 
 
-func _pose(u: Unit) -> String:
+func _pose(u: Unit, tool: String) -> String:
 	var frame := int(u.anim * 8.0) % 4
 	match u.state:
 		Unit.State.FALL:
@@ -546,13 +583,15 @@ func _pose(u: Unit) -> String:
 					return "water%d" % (int(u.anim * 2.0) % 2)
 				Unit.Task.RESEARCH:
 					return "study%d" % (int(u.anim * 1.5) % 2)
-				Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR:
+				Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.SUPPORT, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.HARVEST:
+					if u.task == Unit.Task.HARVEST and tool.is_empty():
+						return "work%d" % frame
 					var swing := strike_phase(u)
 					if swing < 0.36:
 						return "work0"
-					if swing < 0.45:
+					if swing < STRIKE_CONTACT:
 						return "work1"
-					if swing < 0.65:
+					if swing < STRIKE_RELEASE:
 						return "work2"
 					return "work3"
 				Unit.Task.CRAFT:
@@ -614,7 +653,7 @@ func _draw_overlay() -> void:
 			if _is_model(node):
 				hand = _models.hand_pos(pose, h / sc, node.looks) * sc
 			hand.x *= _facing(u)
-			_draw_tool(u, foot + hand, _facing(u))
+			_draw_tool(u, foot + hand, _facing(u), ModelSprites.tool_of(node.pose))
 		_heads[u.id] = foot + Vector2(0, -h)
 		_draw_needs(u, foot + Vector2(0, -h - 14 * sc))
 		_draw_temp_sign(u, foot + Vector2(0, -h - 30 * sc))
@@ -701,29 +740,29 @@ func _draw_temp_sign(u: Unit, p: Vector2) -> void:
 
 
 ## Инструмент в правой руке: кирка, молоток, лейка, удочка, топор.
-func _draw_tool(u: Unit, hand: Vector2, f: float) -> void:
+func _draw_tool(u: Unit, hand: Vector2, f: float, tool: String) -> void:
 	var a := -0.6 + sin(u.anim * 7.0) * 0.9
 	var dir := Vector2(f * cos(a - 1.2), sin(a - 1.2))
-	if u.task in [Unit.Task.DIG, Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.SUPPORT]:
+	if not tool.is_empty() and u.task in STRIKE_TASKS:
 		var phase := strike_phase(u)
-		var at := smoothstep(0.31, 0.46, phase) * (1.0 - smoothstep(0.57, 0.98, phase))
-		var angle := lerpf(-2.10, 0.44 if u.task == Unit.Task.DIG else 0.71, at)
+		var at := smoothstep(0.31, STRIKE_CONTACT, phase) * (1.0 - smoothstep(0.57, 0.98, phase))
+		var angle := lerpf(-2.10, 0.44 if tool == "pickaxe" else 0.71, at)
 		dir = Vector2(f * cos(angle), sin(angle))
 	var tip := hand + dir * 12.0
 	var across := Vector2(-dir.y, dir.x)
-	match u.task:
-		Unit.Task.DIG:
+	match tool:
+		"pickaxe":
 			_overlay.draw_line(hand, tip, HANDLE, 3.0)
 			_overlay.draw_colored_polygon(PackedVector2Array([tip - across * 8 + dir * 3,
 				tip - across * 4 - dir * 2, tip + across * 5 - dir * 2, tip + across * 9 + dir * 4,
 				tip + across * 4 + dir * 2, tip - across * 4 + dir * 2]), TOOL.lightened(0.28))
-		Unit.Task.BUILD, Unit.Task.EQUIP, Unit.Task.REPAIR, Unit.Task.SUPPORT:
+		"hammer":
 			_overlay.draw_line(hand, tip, HANDLE, 3.0)
 			_overlay.draw_rect(Rect2(tip - Vector2(4, 4), Vector2(8, 8)), TOOL)
-		Unit.Task.HARVEST:
+		"axe":
 			_overlay.draw_line(hand, tip, HANDLE, 3.0)
 			_overlay.draw_colored_polygon(PackedVector2Array([tip, tip + across * 7, tip + across * 5 - dir * 6]), TOOL)
-		Unit.Task.FISH:
+		"rod":
 			var end := hand + Vector2(f * 26, -16)
 			_overlay.draw_line(hand, end, HANDLE, 2.0)
 			_overlay.draw_line(end, end + Vector2(f * 4, 36 + sin(hand.x) * 2), Color(0.9, 0.9, 0.9, 0.7), 1.0)

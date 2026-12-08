@@ -11,6 +11,9 @@ signal quaked(magnitude: int)
 signal block_dug(cell: Vector2i, material: int, from: Vector2)
 signal cargo_delivered(cell: Vector2i)
 signal construction_finished
+signal finding_discovered(key: String)
+signal research_finished
+signal advisory
 
 const START_UNITS := 5
 ## Ресурсов на старте нет — их сначала нужно собрать.
@@ -174,6 +177,8 @@ var dig_progress := {}
 var harvest_progress := {}
 var cells_dug := 0
 var discovered := {}
+var _food_warned := false
+var _food_reserves_established := false
 var next_project_id := 1
 var next_unit_id := 1
 ## Родословная: uid → {"n" имя, "s" пол, "g" гены, "gen" поколение, "m"/"f" uid мамы и папы,
@@ -4558,6 +4563,20 @@ func has_food() -> bool:
 	return food_total() > 0
 
 
+func _food_warning_tick() -> void:
+	if units.is_empty():
+		return
+	var reserves := food_value()
+	if reserves >= units.size() * 65.0:
+		_food_reserves_established = true
+		_food_warned = false
+	elif not _food_warned and reserves < units.size() * 40.0 \
+			and (_food_reserves_established or starving_count() > 0):
+		_food_warned = true
+		_log("Запас еды на исходе — пополните амбар", "warning")
+		advisory.emit()
+
+
 ## Сколько еды всех видов на складах.
 func food_total() -> int:
 	var n := 0
@@ -4808,12 +4827,20 @@ func note_discovery(m: int, c: Vector2i) -> void:
 	_note_discovery(m, c)
 
 
+static func finding_id(m: int) -> String:
+	if not Mat.is_solid(m) or m == Mat.RUBBLE:
+		return ""
+	return "mat/%d" % m
+
+
 func _note_discovery(m: int, c: Vector2i) -> void:
 	if discovered.has(m):
 		return
 	discovered[m] = true
-	if Mat.is_ore(m) or m == Mat.ROCK_SALT or m == Mat.KIMBERLITE or m == Mat.GAS_POCKET:
+	var key := finding_id(m)
+	if not key.is_empty():
 		_log("Новая находка: %s на глубине %s!" % [Mat.name_of(m), _depth_text(c)], "good", c)
+		finding_discovered.emit(key)
 
 
 # --- Физика: осыпи, обвалы, травмы ------------------------------------------------------
@@ -5798,6 +5825,7 @@ func update(dt: float) -> void:
 		_wear_acc += step
 		if _wear_acc >= 1.0:
 			_wear_tick(_wear_acc)
+			_food_warning_tick()
 			_wear_acc = 0.0
 			_absorb_site_drops()
 		# Энергия — дважды в секунду: итог тот же, считать дешевле. (Жизнь раз в секунду
@@ -6458,6 +6486,7 @@ func _know(key: String) -> void:
 		return
 	known_resources[key] = true
 	if key == "ruby":
+		finding_discovered.emit(finding_id(Mat.RUBY))
 		secret_found.emit("Вы нашли рубин!",
 			"Редчайший камень дальних планет. При полной выработке месторождения рубинов хватит на одну площадку телепорта. Для перехода нужны две площадки на одной планете.\n\n"
 				+ RoomType.teleport_cost_text())
@@ -9435,6 +9464,7 @@ func _wear_tick(dt: float) -> void:
 			if i == 0:
 				_log("%s: износ %d%% — пора ремонтировать (нажмите на постройку → «Ремонт»)" % [
 					p.title(), roundi(WEAR_WARN[i] * 100)], "warning", p.rect.get_center())
+				advisory.emit()
 			else:
 				_log("%s: износ %d%%! Скоро рухнет — срочно нужен ремонт" % [p.title(), roundi(WEAR_WARN[i] * 100)], "danger", p.rect.get_center())
 		if p.wear >= 1.0:
@@ -10032,6 +10062,7 @@ func _research(work: float) -> void:
 	if finished.is_empty():
 		return
 	_log("Изучено: %s. %s" % [Research.tech_name(finished), Research.TECHS[finished][1]], "good")
+	research_finished.emit()
 	if finished.begins_with("geology"):
 		_reveal_known()
 	_log("Учёные ждут: выберите следующее исследование («Наука»)", "info")
@@ -11175,6 +11206,8 @@ func to_dict() -> Dictionary:
 		"known_resources": known_resources.keys(),
 		"cells_dug": cells_dug,
 		"discovered": discovered.keys(),
+		"food_warned": _food_warned,
+		"food_reserves_established": _food_reserves_established,
 		"dig_progress": dp,
 		"harvest_progress": hp,
 		"projects": ps,
@@ -11224,6 +11257,8 @@ func load_dict(d: Dictionary) -> void:
 			known_resources[str(k)] = true
 	cells_dug = int(d.get("cells_dug", 0))
 	game_time = float(d.get("game_time", 0.0))
+	_food_warned = bool(d.get("food_warned", false))
+	_food_reserves_established = bool(d.get("food_reserves_established", false))
 	reward_boost.load_dict(d.get("reward_boost", {}))
 	for m in d.get("discovered", []):
 		discovered[int(m)] = true

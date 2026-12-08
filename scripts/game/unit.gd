@@ -94,6 +94,7 @@ var gather_room := 0
 var fall_from := 0.0
 ## Уже предупреждали, что гаврик истощён от голода.
 var starving_warned := false
+var temperature_notice := 0
 ## Откуда берёт груз: с кучи на земле (клетка haul_src) или со склада;
 ## куда несёт: на склад (to_store) или на стройку project_id.
 var haul_src := Vector2i.ZERO
@@ -296,7 +297,8 @@ func to_dict() -> Dictionary:
 		"energy": energy, "satiety": satiety, "profession": profession, "child": child, "age": age,
 		"partner_id": partner_id, "pair_token": pair_token, "partner_name": partner_name, "partner_planet": partner_planet,
 		"pregnancy": pregnancy, "bed_room": bed_room, "bed_index": bed_index, "irradiated": irradiated,
-		"health": health, "genome": Genetics.to_save(genome) if not genome.is_empty() else {},
+		"health": health, "temperature_notice": temperature_notice,
+		"genome": Genetics.to_save(genome) if not genome.is_empty() else {},
 		"mother_id": mother_id, "father_id": father_id, "mother_name": mother_name, "father_name": father_name,
 		"workplace": workplace, "lifespan": lifespan, "generation": generation,
 		"next_workplace": next_workplace, "next_prof": next_prof, "uid": uid,
@@ -333,6 +335,7 @@ static func from_dict(d: Dictionary) -> Unit:
 	u.bed_room = int(d.get("bed_room", 0))
 	u.bed_index = int(d.get("bed_index", 0))
 	u.health = float(d.get("health", 100.0))
+	u.temperature_notice = int(d.get("temperature_notice", 0))
 	var g: Dictionary = d.get("genome", {})
 	if not g.is_empty():
 		u.set_genome(Genetics.from_save(g))

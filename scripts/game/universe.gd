@@ -12,6 +12,14 @@ var worlds: Array = []
 var flights: Array = []
 ## Семя Земли — от него семена других планет.
 var base_seed := 0
+var findings := {}
+
+
+func register_finding(key: String) -> bool:
+	if key.is_empty() or findings.has(key):
+		return false
+	findings[key] = true
+	return true
 
 
 func add_world(planet: String, world: WorldData, colony: Colony) -> Dictionary:
@@ -118,7 +126,7 @@ func to_dict(cameras: Dictionary) -> Dictionary:
 		var d := SaveSystem.serialize(e["world"], e["colony"], cameras.get(e["planet"], Vector2i.ZERO))
 		d["planet"] = e["planet"]
 		ws.append(d)
-	return {"worlds": ws, "flights": flights.duplicate(true)}
+	return {"worlds": ws, "flights": flights.duplicate(true), "findings": findings.keys()}
 
 
 func load_dict(d: Dictionary) -> void:
@@ -133,6 +141,15 @@ func load_dict(d: Dictionary) -> void:
 		var colony := Colony.new(world)
 		SaveSystem.apply(wd, world, colony)
 		add_world(planet, world, colony)
+	for key in d.get("findings", []):
+		register_finding(str(key))
+	# Старые сохранения уже знают эти породы и секреты.
+	for e in worlds:
+		var colony: Colony = e["colony"]
+		for material in colony.discovered:
+			register_finding(Colony.finding_id(int(material)))
+		if colony.known_resources.has("ruby"):
+			register_finding(Colony.finding_id(Mat.RUBY))
 	for f in d.get("flights", []):
 		# Стали больше нет: в грузе старых полётов она — железо.
 		# Ракеты летят мгновенно: летевшие в старом сохранении садятся сразу.
