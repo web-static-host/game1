@@ -14,7 +14,7 @@ adb shell -T "run-as $package sh -c 'cat > files/rewarded_smoke.gd'" < ci/androi
 adb logcat -c
 adb shell am start -W -n "$activity" --esa command_line_params '--script,user://rewarded_smoke.gd'
 
-closed_after_reward=false
+captured_reward=false
 for attempt in $(seq 1 43); do
   adb logcat -d -v brief -s GavrikiRewardedAds godot AndroidRuntime > android-smoke/logcat.txt
   if grep -Fq 'RSYA_SMOKE finished showing=false rewards=1' android-smoke/logcat.txt; then
@@ -26,10 +26,19 @@ for attempt in $(seq 1 43); do
     || grep -Fq 'RSYA_SMOKE Godot plugin missing' android-smoke/logcat.txt; then
     break
   fi
-  if ! $closed_after_reward && grep -Fq 'RSYA_SMOKE reward count 1' android-smoke/logcat.txt; then
-    adb exec-out screencap -p > android-smoke/reward.png
-    adb shell input keyevent KEYCODE_BACK
-    closed_after_reward=true
+  if grep -Fq 'RSYA_SMOKE reward count 1' android-smoke/logcat.txt; then
+    if ! $captured_reward; then
+      adb exec-out screencap -p > android-smoke/reward.png
+      captured_reward=true
+    fi
+    if adb shell uiautomator dump /sdcard/rewarded-ui.xml > /dev/null 2>&1; then
+      adb pull /sdcard/rewarded-ui.xml android-smoke/ui.xml > /dev/null
+      button="$(python3 ci/android/rewarded_close_button.py android-smoke/ui.xml)"
+      if [ -n "$button" ]; then
+        read -r x y <<< "$button"
+        adb shell input tap "$x" "$y"
+      fi
+    fi
   fi
   sleep 4
 done
@@ -40,4 +49,10 @@ diagnosis=$(grep -E 'RSYA_SMOKE|GavrikiRewardedAds|SCRIPT ERROR|FATAL EXCEPTION|
 diagnosis=${diagnosis//%/%25}
 diagnosis=${diagnosis//$'\n'/%0A}
 printf '::error::Android smoke test incomplete. %s\n' "$diagnosis"
+if [ -s android-smoke/ui.xml ]; then
+  ui="$(python3 ci/android/rewarded_close_button.py android-smoke/ui.xml --describe)"
+  ui=${ui//%/%25}
+  ui=${ui//$'\n'/%0A}
+  printf '::notice::Ad controls: %s\n' "$ui"
+fi
 exit 1
