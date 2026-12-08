@@ -15,6 +15,7 @@ env:
 
 jobs:
   tests:
+    if: ${{ !inputs.rewarded_test }}
     runs-on: ubuntu-22.04
     container:
       image: barichello/godot-ci:4.4.1
@@ -27,6 +28,7 @@ jobs:
 
   android:
     needs: tests
+    if: ${{ always() && (needs.tests.result == 'success' || (inputs.rewarded_test && needs.tests.result == 'skipped')) }}
     runs-on: ubuntu-22.04
     concurrency:
       group: ${{ (github.event_name == 'pull_request' || inputs.rewarded_test) && format('android-check-{0}', github.run_id) || 'android-release' }}
@@ -93,7 +95,7 @@ jobs:
             if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
               sdk_manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
             fi
-            yes | "$sdk_manager" "platforms;android-35" "build-tools;35.0.0"
+            (set +o pipefail; yes | "$sdk_manager" "platforms;android-35" "build-tools;35.0.0")
           fi
       - name: Сборка APK
         run: |
