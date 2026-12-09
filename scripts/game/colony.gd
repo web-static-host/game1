@@ -114,8 +114,6 @@ const MONTH_TEMPS := [-8.0, -5.0, 8.0, 12.0, 16.0, 20.0, 23.0, 21.0, 15.0, 8.0, 
 ## (от стен комнаты, дальность — RoomType.heat_zone). Без отопления в комнате так же
 ## холодно, как в земле вокруг.
 const HEAT := 18.0
-## Очаг горит, пока у него холоднее этого.
-const HEARTH_ON_BELOW := 18.0
 ## Ферма растит грибы только в тепле.
 const FARM_MIN_TEMP := 15.0
 ## Ниже этой температуры обычному гаврику холодно (синие и пушистые терпят больше).
@@ -6012,10 +6010,14 @@ func _update_unit(u: Unit, dt: float) -> void:
 			if not _task_valid(u) or _needs_interrupt(u):
 				_drop(u)
 				return
+			if _try_warm_during_work(u):
+				return
 			_move(u, dt)
 		Unit.State.WORK:
 			if not _task_valid(u) or _needs_interrupt(u):
 				_drop(u)
+				return
+			if _try_warm_during_work(u):
 				return
 			# Ждать у своей стройки — STAY_TIME с конца работы, а не с начала (клетку твёрдой
 			# породы копают дольше — докопав, сразу уходил домой, а копать звали других сверху).
@@ -6201,20 +6203,45 @@ func needs_warmth(u: Unit) -> bool:
 	return u.health < WARM_HEALTH and not u.invulnerable() and not comfortable(u, u.cell())
 
 
+func _wants_hearth(u: Unit) -> bool:
+	return not u.invulnerable() and elements.temperature(u.cell()) < cold_limit(u) \
+		and not rooms_of(RoomType.HEARTH).is_empty()
+
+
+func _try_warm_during_work(u: Unit) -> bool:
+	if game_time < u.warm_retry_at or _think_spent > _think_budget:
+		return false
+	u.warm_retry_at = game_time + 2.0
+	if u.task in [Unit.Task.WARM, Unit.Task.EAT, Unit.Task.SLEEP] or (u.task == Unit.Task.HAUL and u.haul_stage == 1) \
+			or not _wants_hearth(u):
+		return false
+	var t0 := Time.get_ticks_usec()
+	var reach := pathing.explore(u.cell())
+	var found := _start_warm(u, reach[0], reach[1], true)
+	_think_spent += Time.get_ticks_usec() - t0
+	return found
+
+
 ## Куда идти греться (или остывать) — где не холодно и не жарко (с запасом 3 °C):
-## сначала к огню, который горит всегда (очаг, генератор, корабль), потом к горящей печи или
-## кузнице, и лишь если до огня не дойти — в ближайшее тёплое место. На лестницу — в последнюю
-## очередь (раньше грелись где попало: на лестнице, куда едва доходит тепло от соседней комнаты).
-func _start_warm(u: Unit, parents: Dictionary, dist: Dictionary) -> bool:
-	var lo := cold_limit(u) + 3.0
+## Сначала к доступному очагу с топливом или постоянному огню, потом к рабочей печи или
+## кузнице. Ослабевший может отогреться и в другом тёплом месте.
+func _start_warm(u: Unit, parents: Dictionary, dist: Dictionary, hearth_only := false) -> bool:
+	var limit := cold_limit(u)
+	var lo := limit + 3.0
 	var hi := elements.heat_limit(u) - 3.0
 	var best = null
+	var hearth_id := 0
 	var hot := elements.temperature(u.cell()) > elements.heat_limit(u)
 	if not hot:
 		for steady in [true, false]:
 			var best_d := 1 << 30
 			for p: Project in elements._heat_sources():
-				if not p.burning or p.phase != Project.Phase.DONE:
+				var hearth := p.purpose == RoomType.HEARTH
+				if p.phase != Project.Phase.DONE or (hearth_only and not hearth):
+					continue
+				if hearth and p.paused:
+					continue
+				if not p.burning and not (hearth and _hearth_has_fuel(p)):
 					continue
 				if steady != (Elements.BURNERS.has(p.purpose) or RoomType.GENERATORS.has(p.purpose)):
 					continue
@@ -6224,13 +6251,16 @@ func _start_warm(u: Unit, parents: Dictionary, dist: Dictionary) -> bool:
 						var c := Vector2i(x, y)
 						if not dist.has(c) or dist[c] >= best_d or pathing.climbable(c):
 							continue
-						var t := elements.temperature(c)
+						var t := elements.temperature(c) if p.burning else elements._temperature(c, p, true)
 						if t >= lo and t <= hi:
 							best_d = dist[c]
 							best = c
+							hearth_id = p.id if hearth and elements.temperature_without_hearth(c, p) < limit else 0
 			if best != null:
 				break
 	if best == null:
+		if hearth_only:
+			return false
 		# Огня рядом нет (или жарко) — ближайшее место, где терпимо; лестница — только если иначе никак.
 		var best_d := 1 << 30
 		var ladder = null
@@ -6254,7 +6284,11 @@ func _start_warm(u: Unit, parents: Dictionary, dist: Dictionary) -> bool:
 	if best == null:
 		return false
 	_drop(u)
-	_start(u, Unit.Task.WARM, best, best, 0, parents)
+	_start(u, Unit.Task.WARM, best, best, hearth_id, parents)
+	if hearth_id != 0:
+		var hearth := project_by_id(hearth_id)
+		if not hearth.burning:
+			_light_hearth(hearth, 0.0)
 	u.too_hot = hot
 	return true
 
@@ -6807,7 +6841,8 @@ func _work(u: Unit, dt: float) -> void:
 			_drop(u)
 		Unit.Task.WARM:
 			u.work_t += dt
-			if u.health >= WARM_UNTIL or u.work_t >= WARM_MAX or not comfortable(u, u.cell()):
+			var recovered := u.health >= WARM_UNTIL and (u.project_id == 0 or u.work_t >= WARM_MIN)
+			if recovered or u.work_t >= WARM_MAX or not comfortable(u, u.cell()):
 				_drop(u)
 			# Согрелся, но голоден (здоровье падает от голода, а не от холода — «грелся» бы
 			# до упора) или его место работы тёплое (там и согреется, работая) — идёт дальше.
@@ -6958,7 +6993,13 @@ func _task_valid(u: Unit) -> bool:
 		Unit.Task.SUPPORT:
 			var sp := project_by_id(u.project_id)
 			return sp != null and not sp.paused and sp.phase == Project.Phase.DIG and sp.support_paid and sp.support_slice >= 0
-		Unit.Task.SLEEP, Unit.Task.GOTO, Unit.Task.STROLL, Unit.Task.WARM:
+		Unit.Task.WARM:
+			if u.project_id == 0:
+				return true
+			var hearth := project_by_id(u.project_id)
+			return hearth != null and hearth.phase == Project.Phase.DONE and hearth.purpose == RoomType.HEARTH \
+				and not hearth.paused and hearth.burning
+		Unit.Task.SLEEP, Unit.Task.GOTO, Unit.Task.STROLL:
 			return true
 	return false
 
@@ -7051,16 +7092,18 @@ func _assign(u: Unit) -> bool:
 
 
 func _assign_core(u: Unit) -> bool:
+	var recovering := needs_warmth(u)
+	var seeking_heat := recovering or _wants_hearth(u)
 	# Ждёт у своей выработки, пока другой докопает клетку: если там заведомо нечего взять,
 	# обход колонии (самое дорогое в игре) не нужен — посмотрим снова через полсекунды.
-	if u.waiting_own and not u.child and u.satiety >= HUNGRY and not needs_warmth(u):
+	if u.waiting_own and not u.child and u.satiety >= HUNGRY and not seeking_heat:
 		var mine := _own_project(u)
 		if mine != null and (not _own_work_open(u, mine) or _own_sig(mine) == u.wait_sig):
 			u.idle_fails = 0
 			return false
 	# Своя выработка рядом — хватит маленького обхода вокруг (раньше каждый ждущий обходил всю
 	# колонию: это была треть всего расчёта). Выработку из него не видно — обход целиком.
-	if not u.child and u.satiety >= HUNGRY and not needs_warmth(u):
+	if not u.child and u.satiety >= HUNGRY and not seeking_heat:
 		var own0 := _own_project(u)
 		if own0 != null:
 			var near := pathing._explore(u.cell(), LOCAL_NODES)
@@ -7074,14 +7117,13 @@ func _assign_core(u: Unit) -> bool:
 				return false
 	# Свободный без дела, а работы для свободных в колонии нет вовсе (все места на стройках
 	# заняты, носить нечего и некуда) — обход колонии (самое дорогое) не нужен: ответ тот же.
-	if _free_hopeless(u):
+	if not seeking_heat and _free_hopeless(u):
 		u.waiting_own = false
 		return false
 	var reach := pathing.explore(u.cell())
 	var parents: Dictionary = reach[0]
 	var dist: Dictionary = reach[1]
-	# Мёрзнет (или перегрелся) и уже ослаб — идёт в тепло (раньше отогревались во сне).
-	if needs_warmth(u) and _start_warm(u, parents, dist):
+	if seeking_heat and _start_warm(u, parents, dist, not recovering):
 		return true
 	if u.satiety < HUNGRY:
 		if has_food():
@@ -10119,12 +10161,7 @@ func _hearth_starving() -> bool:
 func _hearth_fuel(p: Project, need: int) -> int:
 	var got := 0
 	p.on_gas = false
-	# Уголь жгут только кирпичные печи; каменные — только дрова.
-	var kinds := ["coal", "wood"] if p.brick_stoves else ["wood"]
-	# Газовый котёл: сначала метан от дегазации (печь сама метан не жжёт).
-	if p.gas_boiler:
-		kinds.push_front("methane")
-	for k in kinds:
+	for k in _hearth_fuel_kinds(p):
 		var per := int(RoomType.FUEL_VALUE[k])
 		var want := ceili(float(need - got) / per)
 		if want <= 0:
@@ -10144,78 +10181,75 @@ func _hearth_fuel(p: Project, need: int) -> int:
 	return got
 
 
-## Нужен ли огонь: рядом с очагом (в зоне его тепла с запасом) есть гаврик или туда идёт,
-## рядом ферма, которой без огня холодно, или кто-то в колонии замерзает (тогда разжигают
-## все очаги — чтобы было, где согреться). Считается раз в HEARTH_CHECK секунд.
-const HEARTH_CHECK := 1.0
-var _hearth_need := {}
-var _hearth_need_at := -INF
+func _hearth_fuel_kinds(p: Project) -> Array:
+	var kinds := ["coal", "wood"] if p.brick_stoves else ["wood"]
+	if p.gas_boiler:
+		kinds.push_front("methane")
+	return kinds
 
 
-## Холодно ли у очага без огня.
-func is_cold_at(p: Project) -> bool:
-	var c := p.rect.get_center()
-	return world.gen.temperature(c.y, world.gen.surface_y(c.x), season_delta()) < HEARTH_ON_BELOW
-
-
-func hearth_needed(p: Project) -> bool:
-	if game_time - _hearth_need_at >= HEARTH_CHECK:
-		_hearth_need_at = game_time
-		_hearth_need.clear()
-		var freezing := false
-		for u in units:
-			if needs_warmth(u):
-				freezing = true
-				break
-		for h in rooms_of(RoomType.HEARTH):
-			_hearth_need[h.id] = freezing or _someone_near(h)
-	return bool(_hearth_need.get(p.id, true))
-
-
-func _someone_near(h: Project) -> bool:
-	var area := h.rect.grow(RoomType.heat_zone(h, research.has("insulation")).y + 2)
-	for u in units:
-		if area.has_point(u.cell()):
+func _hearth_has_fuel(p: Project) -> bool:
+	if p.farm_progress > 0.0:
+		return true
+	var kinds := _hearth_fuel_kinds(p)
+	for k in kinds:
+		if int(inventory.get(k, 0)) > 0:
 			return true
-		if u.state == Unit.State.MOVE and not u.path.is_empty() and area.has_point(u.path[-1]):
-			return true
-	for f in rooms_of(RoomType.FARM):
-		var fc := f.rect.get_center()
-		if f.rect.intersects(area) and world.gen.temperature(fc.y, world.gen.surface_y(fc.x), season_delta()) < FARM_MIN_TEMP:
+	var area := Rect2i(p.rect.get_center() - Vector2i(12, 12), Vector2i(25, 25))
+	for c: Vector2i in drops:
+		if area.has_point(c) and kinds.any(func(k: String) -> bool: return drop_amount(c, k) > 0):
 			return true
 	return false
 
 
-## Очаги: жгут дрова, пока вокруг холодно и есть кого греть; без дров гаснут.
+## Тепло самого очага исключаем из проверки, иначе огонь погасит себя сразу после розжига.
+func _hearth_needed(p: Project, farms: Array[Project]) -> bool:
+	var area := p.rect.grow(RoomType.heat_zone(p, research.has("insulation")).y)
+	for u in units:
+		if u.task == Unit.Task.WARM and u.project_id == p.id:
+			return true
+		if (p.burning or offline) and not u.invulnerable() and area.has_point(u.cell()) \
+				and elements.temperature_without_hearth(u.cell(), p) < cold_limit(u):
+			return true
+	for farm in farms:
+		var center := farm.rect.get_center()
+		if area.has_point(center) and elements.temperature_without_hearth(center, p) < FARM_MIN_TEMP:
+			return true
+	return false
+
+
+func _light_hearth(p: Project, dt: float) -> void:
+	var was := p.burning
+	if p.farm_progress <= 0.0:
+		var n := RoomType.stoves(p)
+		var per_log := RoomType.HEARTH_FUEL_TIME * (RoomType.BRICK_STOVE_GAIN if p.brick_stoves else 1.0)
+		p.farm_progress = per_log * _hearth_fuel(p, n) / n
+	p.burning = p.farm_progress > 0.0
+	if p.burning:
+		p.farm_progress = maxf(0.0, p.farm_progress - dt)
+		if p.blocked.begins_with("Нет дров"):
+			p.blocked = ""
+	elif p.blocked.is_empty():
+		p.blocked = "Нет дров и угля — очаг погас"
+		_log("%s: %s" % [p.title(), p.blocked], "warning", p.rect.get_center())
+	if was != p.burning:
+		elements._temp_memo.clear()
+
+
 func _hearth_tick(dt: float) -> void:
-	for p in rooms_of(RoomType.HEARTH):
-		var was := p.burning
-		p.burning = false
-		if p.paused:
+	var hearths := rooms_of(RoomType.HEARTH)
+	if hearths.is_empty():
+		return
+	var farms := rooms_of(RoomType.FARM)
+	for p in hearths:
+		if not p.paused and _hearth_needed(p, farms):
+			_light_hearth(p, dt)
 			continue
-		# Холодно ли без огня (своё тепло не считаем) и греть ли кого-то: очаг горит только
-		# по нужде, а недогоревшее полено ждёт следующего раза.
-		var cold := is_cold_at(p) and hearth_needed(p)
-		if not cold:
-			# Потеплело — топить не нужно: «нет дров» больше не тревога (иначе все рубят лес).
-			if p.blocked.begins_with("Нет дров"):
-				p.blocked = ""
-			continue
-		if p.farm_progress <= 0.0:
-			# Каждая печь жжёт своё полено; не хватило на все — горит меньше.
-			var n := RoomType.stoves(p)
-			var per_log := RoomType.HEARTH_FUEL_TIME * (RoomType.BRICK_STOVE_GAIN if p.brick_stoves else 1.0)
-			p.farm_progress += per_log * _hearth_fuel(p, n) / n
-		if p.farm_progress > 0.0:
-			p.farm_progress -= dt
-			p.burning = true
-			if p.blocked.begins_with("Нет дров"):
-				p.blocked = ""
-		elif p.blocked.is_empty():
-			p.blocked = "Нет дров и угля — очаг погас"
-			_log("%s: %s" % [p.title(), p.blocked], "warning", p.rect.get_center())
-		if was != p.burning:
+		if p.burning:
+			p.burning = false
 			elements._temp_memo.clear()
+		if p.blocked.begins_with("Нет дров"):
+			p.blocked = ""
 
 
 func _power_tick(dt: float) -> void:

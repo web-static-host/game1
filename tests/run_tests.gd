@@ -4321,34 +4321,60 @@ func test_crew_takeover() -> void:
 		check(false, "строитель пошёл за деревом на крепь")
 
 
-## Очаг горит, только когда есть кого греть: рядом гаврик или ферма в холоде.
+## По одному маршруту к очагу на каждого замёрзшего гаврика, даже если он здоров.
 func test_hearth_on_demand() -> void:
 	var colony := _new_colony(31)
 	var x := _find_solid_column(colony.world, 40)
 	_start(colony, x)
 	var room := _fake_room(colony, RoomType.HOME, x + 60, 6)
 	var hearth := _hearth(colony, room)
+	var other := _fake_room(colony, RoomType.HEARTH, hearth.rect.end.x + 5, 3)
 	colony.inventory = {"wood": 20, "food": 50}
-	colony.game_time = Colony.YEAR * 0.9
-	# Подальше от очага: никого рядом.
+	colony.game_time = 0.0
 	for u in colony.units:
 		u.pos = Vector2(x - 40, colony.world.gen.surface_y(x - 40) - 1)
 		u.health = 100.0
-	var c := hearth.rect.get_center()
-	var cold := colony.world.gen.temperature(c.y, colony.world.gen.surface_y(c.x), colony.season_delta()) < Colony.HEARTH_ON_BELOW
-	check(cold, "у очага холодно (зима)")
-	colony._hearth_need_at = -INF
+	var current := hearth.rect.position + Vector2i(-2, 2)
+	var near := hearth.rect.position + Vector2i(1, 2)
+	var far := other.rect.position + Vector2i(1, 2)
+	var sensitive := colony.units[0]
+	var hardy := colony.units[1]
+	sensitive.genome.clear()
+	hardy.genome.clear()
+	sensitive.stats["cold"] = 0.65
+	hardy.stats["cold"] = 1.35
+	sensitive.pos = Vector2(current)
+	hardy.pos = sensitive.pos
 	colony._hearth_tick(0.5)
-	check(not hearth.burning and int(colony.inventory.get("wood", 0)) == 20, "никого рядом — очаг не горит и дров не тратит")
-	colony.units[0].pos = Vector2(c)
-	colony._hearth_need_at = -INF
+	check(not hearth.burning and not other.burning and int(colony.inventory.get("wood", 0)) == 20,
+		"присутствие рядом без задачи обогрева не тратит дрова")
+	check(colony._wants_hearth(sensitive) and not colony._wants_hearth(hardy),
+		"при одной температуре только чувствительный к холоду гаврик ищет очаг")
+	var parents := {current: current, near: current, far: current}
+	var dist := {current: 0, near: 3, far: 12}
+	check(colony._start_warm(sensitive, parents, dist, true) and sensitive.project_id == hearth.id
+		and sensitive.state == Unit.State.MOVE and hearth.burning and not other.burning,
+		"здоровый гаврик отправляется к ближайшему погашенному очагу и разжигает только его")
+	sensitive.pos = Vector2(near)
+	colony._drop(sensitive)
+	check(colony.elements.temperature(near) >= Colony.cold_limit(sensitive), "выбранный очаг даёт достаточно тепла")
 	colony._hearth_tick(0.5)
-	check(hearth.burning, "гаврик пришёл — очаг разгорелся")
-	colony.units[0].pos = Vector2(x - 40, colony.world.gen.surface_y(x - 40) - 1)
+	check(hearth.burning, "своё тепло не гасит очаг, пока оно нужно гаврику")
+	sensitive.pos = Vector2(x - 40, colony.world.gen.surface_y(x - 40) - 1)
 	var left := hearth.farm_progress
-	colony._hearth_need_at = -INF
 	colony._hearth_tick(0.5)
-	check(not hearth.burning and hearth.farm_progress == left, "ушёл — очаг погас, недогоревшее осталось")
+	check(not hearth.burning and hearth.farm_progress == left and not other.burning,
+		"гаврик ушёл — очаг гаснет и оставляет топливо, второй очаг не разгорается")
+	sensitive.pos = Vector2(current)
+	check(colony._start_warm(sensitive, {current: current, far: current}, {current: 0, far: 12}, true)
+		and sensitive.project_id == other.id and other.burning and not hearth.burning,
+		"недоступный ближний очаг не зажигается, гаврик выбирает тот, к которому есть путь")
+	colony._drop(sensitive)
+	hearth.farm_progress = 0.0
+	other.farm_progress = 0.0
+	colony.inventory["wood"] = 0
+	colony._hearth_tick(0.5)
+	check(not colony._start_warm(sensitive, parents, dist, true), "гаврик не идёт к очагу без топлива")
 
 
 ## Из шахты — руда; в кузнице 1 руда — 2 металла. Что плавить — по нормам кузницы.

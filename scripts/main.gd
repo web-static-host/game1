@@ -1471,9 +1471,9 @@ func _unit_spec(u: Unit) -> Dictionary:
 			tags.append(["Ферма холодная (%d °C, нужно от %d °C) — грибы не растут. Поставьте рядом очаг" % [
 				roundi(colony.room_temp(wp)), roundi(Colony.FARM_MIN_TEMP)], Color(1.0, 0.7, 0.45)])
 		elif u.task == Unit.Task.WARM:
-			tags.append(["%s — здоровье %d%% (греется до %d%%%s)" % ["Остывает: перегрелся(лась) и ослаб(ла)" if u.too_hot else "Греется: замёрз(ла) и ослаб(ла)",
-				roundi(u.health), roundi(Colony.WARM_UNTIL),
-				", %d °C — поправляется ×%d" % [roundi(colony.elements.temperature(u.cell())), roundi(colony.warm_heal(u))] if u.state == Unit.State.WORK else ""],
+			var activity := "Остывает" if u.too_hot else ("Идёт греться" if u.state == Unit.State.MOVE else "Греется")
+			tags.append(["%s · здоровье %d%%%s" % [activity, roundi(u.health),
+				" · %d °C" % roundi(colony.elements.temperature(u.cell())) if u.state == Unit.State.WORK else ""],
 				Color(1.0, 0.7, 0.45) if u.too_hot else Color(0.6, 0.8, 1.0)])
 		if u.calling > 0:
 			tags.append(["Работа по призванию: навык растёт быстрее, настроение лучше", Color(0.6, 0.9, 0.6)])
@@ -3154,15 +3154,15 @@ func _project_spec(p: Project, preview_purpose := -1) -> Dictionary:
 					"%d из %d" % [colony.held_in(p, "methane"), cap], Color(0.45, 0.7, 1.0)))
 				rows.append({"type": "text", "text": "Газ хранится только здесь, в баке. По трубам его берут газовые генераторы и газовые котлы очагов. Бак полон — откачка останавливается: поставьте ещё одну дегазацию или жгите газ."})
 			RoomType.HEARTH:
-				chips.append(["", "горит" if p.burning else ("не горит — греть некого" if colony.is_cold_at(p) and not colony.hearth_needed(p) else "не горит")])
+				chips.append(["", "горит" if p.burning else "не горит"])
 				var n := RoomType.stoves(p)
 				var zone := RoomType.heat_zone(p, colony.research.has("insulation"))
 				var per_log := RoomType.HEARTH_FUEL_TIME * (RoomType.BRICK_STOVE_GAIN if p.brick_stoves else 1.0)
 				chips.append(["", "печей %d, %s%s" % [n, "кирпичные" if p.brick_stoves else "каменные", ", с котлами" if p.gas_boiler else ""]])
 				if p.gas_boiler:
 					chips.append(["", "на газу" if p.on_gas else "на дровах/угле"])
-				rows.append({"type": "text", "text": "Каждая печь жжёт 1 дерево за %d с%s, пока вокруг холоднее %d °C и есть кого греть: рядом гаврик, ферма в холоде или кто-то в колонии замерзает. Иначе огонь гаснет, а недогоревшее ждёт. Греет от стен комнаты: в %d м — полное тепло (+%d °C), дальше слабее, до %d м. Жилые и ферму — ставьте рядом." \
-					% [int(per_log), " (уголь — вдвое дольше, его берут первым)" if p.brick_stoves else " (каменные печи углём не топят — только дрова)", int(Colony.HEARTH_ON_BELOW), zone.x, int(Colony.HEAT), zone.y]})
+				rows.append({"type": "text", "text": "Гаврик выбирает доступный очаг, когда температура падает ниже его личного порога. Очаг также разжигается для фермы, если без него там меньше %d °C. Каждая печь жжёт 1 дерево за %d с%s. Когда тепла хватает, огонь гаснет, остаток топлива сохраняется. Полное тепло (+%d °C) до %d м от стен, дальше слабее, до %d м." \
+					% [int(Colony.FARM_MIN_TEMP), int(per_log), " (уголь — вдвое дольше, его берут первым)" if p.brick_stoves else "", int(Colony.HEAT), zone.x, zone.y]})
 				if p.gas_boiler:
 					rows.append({"type": "text", "text": "Газовые котлы: первым жгут метан от дегазации (1 метан — как 3 дерева), на газу греют на 1–2 м дальше. Метан кончился — печи топят углём и дровами."})
 				elif colony.research.has("gas_heating"):

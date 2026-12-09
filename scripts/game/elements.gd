@@ -744,6 +744,10 @@ func temperature(c: Vector2i) -> float:
 	return v
 
 
+func temperature_without_hearth(c: Vector2i, hearth: Project) -> float:
+	return _temperature(c, hearth) if hearth.burning else temperature(c)
+
+
 ## Что может гореть: готовые очаги, генераторы, корабль (и всё, что горит сейчас) — список
 ## обновляется вместе с памятью температур; горит ли — смотрим каждый раз (раньше на каждую
 ## клетку перебирались все постройки).
@@ -760,7 +764,7 @@ func _heat_sources() -> Array:
 	return _heat_src
 
 
-func _temperature(c: Vector2i) -> float:
+func _temperature(c: Vector2i, hearth: Project = null, lit := false) -> float:
 	# В корабле климат держит его реактор, но не всесилен: жару сбивает на SHIP_COOLING, холод —
 	# на SHIP_HEATING, не дальше +20 °C (на Венере внутри +55 °C, на Марсе около 0 °C): первая
 	# партия синих на жаркой или красных на холодной там не отсидится. Вентиляция и очаги рядом
@@ -774,7 +778,7 @@ func _temperature(c: Vector2i) -> float:
 	# рядом складываются (два — вдвое теплее), но в жару не нагреют: огонь греет не выше +30 °C.
 	var fire := 0.0
 	for p: Project in _heat_sources():
-		if not p.burning or p.phase != Project.Phase.DONE:
+		if not (lit if p == hearth else p.burning) or p.phase != Project.Phase.DONE:
 			continue
 		# Расстояние от стен комнаты (внутри — 0): рядом полное тепло, дальше плавно слабеет.
 		var r := p.rect
