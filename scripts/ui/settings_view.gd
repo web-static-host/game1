@@ -1,7 +1,6 @@
 class_name SettingsView
 extends VBoxContainer
-## Настройки игры — одинаковые в главном меню и в меню внутри игры: автосохранение,
-## сохранение при выходе, игра в фоне, 3D-модель гавриков. Пишет в Settings сразу.
+## Общие настройки главного меню и меню мира.
 
 signal changed(key: String, value: Variant)
 
@@ -10,31 +9,8 @@ const HINT_W := 460.0
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	add_child(Hud._label("Автосохранение", 22, Color.WHITE))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	add_child(row)
-	var group := ButtonGroup.new()
-	var cur := int(Settings.get_value("autosave_min"))
-	for m in Settings.AUTOSAVE_CHOICES:
-		var b := Button.new()
-		b.text = "выкл" if m == 0 else "%d мин" % m
-		b.toggle_mode = true
-		b.button_group = group
-		b.button_pressed = m == cur
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(84, 54)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.toggled.connect(func(on: bool) -> void:
-			if on:
-				_apply("autosave_min", m))
-		row.add_child(b)
-	_hint("Как часто игра сама сохраняется в «Автосохранение» этого мира.")
-	_check("save_on_exit", "Сохранять при выходе",
-		"При выходе в меню, закрытии и сворачивании игра сохраняется в «Автосохранение».")
 	_check("background", "Игра в фоне",
 		"Включено — пока вас нет, гаврики работают (до 1 часа). Выключено — игра на паузе, пока вы не вернётесь.")
-	_check("models", "3D-модель гавриков", "Выключено — гаврики рисованные (так легче слабым телефонам).")
 	_check("sound", "Звуки игры", "Работа гавриков и события колонии.")
 
 

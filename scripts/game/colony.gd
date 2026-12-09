@@ -2254,14 +2254,11 @@ func _end_probe(p: Project, why: String) -> void:
 	for i in went:
 		for c in probe_band(p, dir, i, int(lv[1]) if not lv.is_empty() else 1):
 			var m := world.get_mat(c.x, c.y)
-			var key := Mat.resource(m)
 			var what := ""
-			if NOTABLE.has(key) or Mat.is_ore(m):
-				what = Mat.name_of(m).to_lower()
-			elif Mat.is_fluid(m):
-				what = Mat.name_of(m).to_lower()
-			elif Mat.hazard(m) == Mat.Hazard.GAS:
+			if m == Mat.GAS_POCKET:
 				what = "газоносный пласт"
+			elif not finding_id(m).is_empty():
+				what = Mat.name_of(m).to_lower()
 			if not what.is_empty():
 				found[what] = int(found.get(what, 0)) + 1
 	var parts: PackedStringArray = []
@@ -4739,7 +4736,6 @@ func _ruby_deposit_bonus(c: Vector2i) -> int:
 	return maxi(0, RoomType.TELEPORT_COST["ruby"] - total)
 
 
-## finder — кто нашёл, если копал не гаврик (бур): так и пишется в журнале.
 func _complete_dig(c: Vector2i, p: Project, u: Unit, finder := "") -> void:
 	_wake_waiting(p)
 	var m := world.get_mat(c.x, c.y)
@@ -4762,11 +4758,13 @@ func _complete_dig(c: Vector2i, p: Project, u: Unit, finder := "") -> void:
 			irradiate(u)
 		if p != null and not RoomType.BULK.has(key):
 			p.found[key] = p.found.get(key, 0) + amount
-		if NOTABLE.has(key):
-			var who := u.name if u != null else (finder if not finder.is_empty() else "Гаврики")
-			var verb := ("нашла" if u.sex == Unit.Sex.FEMALE else "нашёл") if u != null else ("нашёл" if not finder.is_empty() else "нашли")
-			_log("%s %s: %s ×%d (глубина %s)" % [who, verb, Mat.resource_name(key).to_lower(), amount, _depth_text(c)], "good", c)
-	_note_discovery(m, c)
+	if not discovered.has(m):
+		var by := "Гаврики нашли"
+		if u != null:
+			by = u.name + (" нашла" if u.sex == Unit.Sex.FEMALE else " нашёл")
+		elif not finder.is_empty():
+			by = finder + " нашёл"
+		_note_discovery(m, c, by)
 	# Дерево или валун над выкопанной клеткой падают.
 	if c.y == world.gen.surface_y(c.x) and world.feature_at(c.x) != WorldGen.FEATURE_NONE:
 		var y: Array = feature_yield(c.x)
@@ -4805,9 +4803,8 @@ func _report_hazard(m: int, c: Vector2i) -> void:
 ## открыло обвалом или осмотром пещер) — сообщаем при загрузке. Только куски карты, где
 ## такая порода есть (проверка куска встроенная, быстрая).
 func _note_seen_finds() -> void:
-	for m in [Mat.AMETHYST, Mat.OIL, Mat.GAS_POCKET, Mat.ROCK_SALT, Mat.KIMBERLITE, Mat.DIAMOND, Mat.IRON_ORE, Mat.COPPER_ORE,
-			Mat.SILVER_ORE, Mat.GOLD_ORE, Mat.URANIUM_ORE]:
-		if discovered.has(m):
+	for m in Mat.COUNT:
+		if finding_id(m).is_empty() or discovered.has(m):
 			continue
 		for key in world.chunks:
 			var ch: ChunkData = world.chunks[key]
@@ -4826,18 +4823,18 @@ func note_discovery(m: int, c: Vector2i) -> void:
 
 
 static func finding_id(m: int) -> String:
-	if not Mat.is_solid(m) or m == Mat.RUBBLE:
+	if m < 0 or m >= Mat.COUNT or not (Mat.is_ore(m) or m in [Mat.CLAY, Mat.GAS_POCKET]):
 		return ""
 	return "mat/%d" % m
 
 
-func _note_discovery(m: int, c: Vector2i) -> void:
+func _note_discovery(m: int, c: Vector2i, title := "Новая находка") -> void:
 	if discovered.has(m):
 		return
 	discovered[m] = true
 	var key := finding_id(m)
 	if not key.is_empty():
-		_log("Новая находка: %s на глубине %s!" % [Mat.name_of(m), _depth_text(c)], "good", c)
+		_log("%s: %s на глубине %s!" % [title, Mat.name_of(m).to_lower(), _depth_text(c)], "good", c)
 		finding_discovered.emit(key)
 
 
@@ -6764,7 +6761,7 @@ func reward_kind(p: Project) -> RewardBoost.Kind:
 	if p == null:
 		return RewardBoost.Kind.NONE
 	if p.phase != Project.Phase.DONE:
-		if p.kind not in [Project.Kind.MINE, Project.Kind.PROBE, Project.Kind.DRILL] and p.equip_rocket.is_empty():
+		if p.kind != Project.Kind.MINE and p.equip_rocket.is_empty():
 			return RewardBoost.Kind.BUILD
 	elif p.kind == Project.Kind.ROOM:
 		if p.purpose == RoomType.FARM:

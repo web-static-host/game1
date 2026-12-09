@@ -11,6 +11,10 @@ var _reward: Callable
 var _failed: Callable
 
 
+func is_configured() -> bool:
+	return _plugin != null
+
+
 func _ready() -> void:
 	var unit_id := str(ProjectSettings.get_setting("rewarded_ads/unit_id", ""))
 	if unit_id.is_empty() or not Engine.has_singleton(PLUGIN):

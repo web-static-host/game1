@@ -475,7 +475,7 @@ func _place(u: Unit, node: CreatureSprite, delta: float) -> void:
 		tool = craft[0]
 	node.set_pose(pose + ("@" + tool if not tool.is_empty() else "") + ("|sad" if sad else ""))
 	var swinging := pose.begins_with("work") and not tool.is_empty() and u.task in STRIKE_TASKS
-	if node.crossed_strike(u, swinging) and pose == "work2":
+	if node.crossed_strike(u, swinging):
 		tool_contact.emit(u.task, u.target)
 	node.rotation = 0.0
 	node.position = foot

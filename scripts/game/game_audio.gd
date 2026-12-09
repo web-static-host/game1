@@ -16,9 +16,10 @@ const DISCOVERY := preload("res://assets/sound/discovery.wav")
 const RESEARCH := preload("res://assets/sound/research.wav")
 const WARNING := preload("res://assets/sound/warning.wav")
 const ALERT := preload("res://assets/sound/alert.wav")
+const MAX_IMPACTS := 12
 
 var enabled := true
-var _impact: AudioStreamPlayer2D
+var _impacts: Array[AudioStreamPlayer2D] = []
 var _delivery: AudioStreamPlayer2D
 var _complete: AudioStreamPlayer
 var _discovery: AudioStreamPlayer
@@ -31,7 +32,8 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
-	_impact = _world_sound(null, -12.0)
+	for i in MAX_IMPACTS:
+		_impacts.append(_world_sound(null, -17.0))
 	_delivery = _world_sound(DELIVERY, -10.0)
 	_complete = _sound(COMPLETE, -9.0)
 	_discovery = _sound(DISCOVERY, -12.0)
@@ -62,12 +64,13 @@ func _sound(stream: AudioStream, volume: float) -> AudioStreamPlayer:
 func set_enabled(on: bool) -> void:
 	enabled = on
 	if not enabled:
-		for player in [_impact, _delivery, _complete, _discovery, _research, _warning, _alert]:
+		for voice in _impacts:
+			voice.stop()
+		for player in [_delivery, _complete, _discovery, _research, _warning, _alert]:
 			player.stop()
 
 
 func _play_at(player: AudioStreamPlayer2D, where: Vector2, stream: AudioStream) -> void:
-	# Пока слышен близкий удар, следующие почти одновременные удары бригады не добавляем в микс.
 	if not enabled or player.playing:
 		return
 	var camera := get_viewport().get_camera_2d()
@@ -88,7 +91,12 @@ static func digging_sound(material: int) -> String:
 
 
 func impact_at(kind: String, where: Vector2) -> void:
-	_play_at(_impact, where, IMPACT_SOUNDS[kind])
+	if not enabled:
+		return
+	for voice in _impacts:
+		if not voice.playing:
+			_play_at(voice, where, IMPACT_SOUNDS[kind])
+			return
 
 
 func deliver_at(where: Vector2) -> void:

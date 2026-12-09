@@ -24,15 +24,9 @@ signal people_pressed
 signal objects_pressed
 ## Карточку закрыли крестиком.
 signal info_closed
-## Сохранить: sid — слот для перезаписи (пусто — новый), name — название (пусто — как было).
-signal save_requested(sid: String, name: String)
 ## Нажали на строку журнала, у которой есть место (клетка): камера — туда.
 signal log_pressed(at: Vector2i)
-## Выгрузить сохранение файлом в «Загрузки» (прислать разработчику).
-signal export_pressed
-signal load_requested(sid: String)
-## Выйти в главное меню; save — сохраниться перед выходом.
-signal exit_requested(save: bool)
+signal exit_requested
 signal setting_changed(key: String, value: Variant)
 
 ## LOOK — обычный режим: нажатие показывает то, что под пальцем, и действия с ним.
@@ -111,7 +105,6 @@ var _tool_lock := {}
 ## Под что строится комната из меню (0 — пустая, назначение потом).
 var _room_purpose := 0
 var _menu: PanelContainer
-var _menu_load: Button
 var _pause_btn: IconButton
 var _ad_privacy: Button
 var _reward_badge: Button
@@ -120,8 +113,6 @@ var _reward_show: Callable
 ## Окно поверх меню: «Загрузить», «Настройки», «Выйти в меню».
 var _sub: PanelContainer
 var _sub_box: VBoxContainer
-## Мир, в который играем (его сохранения — в «Загрузить»); пусто — без миров.
-var world_id := ""
 var _log: VBoxContainer
 var _info_panel: PanelContainer
 var _title: Label
@@ -548,7 +539,6 @@ func _build_bottom(box: VBoxContainer) -> void:
 	menu.pressed.connect(func() -> void:
 		var open := not _menu.visible and not _sub.visible
 		close_overlays()
-		_menu_load.visible = not world_id.is_empty()
 		_menu.visible = open)
 	_reward_badge = Button.new()
 	_reward_badge.text = "×2"
@@ -3380,10 +3370,6 @@ func _build_menu(center: CenterContainer) -> void:
 	v.add_child(_window_title("Меню"))
 	var resume := _menu_button(v, "Продолжить")
 	resume.pressed.connect(func() -> void: _menu.visible = false)
-	var save := _menu_button(v, "Сохранить")
-	save.pressed.connect(_open_save)
-	_menu_load = _menu_button(v, "Загрузить")
-	_menu_load.pressed.connect(_open_load)
 	var settings := _menu_button(v, "Настройки")
 	settings.pressed.connect(_open_settings)
 	_ad_privacy = _menu_button(v, "Конфиденциальность рекламы")
@@ -3391,12 +3377,8 @@ func _build_menu(center: CenterContainer) -> void:
 	_ad_privacy.pressed.connect(func() -> void: ad_privacy_pressed.emit())
 	var res_help := _menu_button(v, "Ресурсы: где искать")
 	res_help.pressed.connect(func() -> void: _open_resources(false))
-	var export := _menu_button(v, "Сохранение в файл")
-	export.pressed.connect(func() -> void:
-		_menu.visible = false
-		export_pressed.emit())
 	var quit := _menu_button(v, "Выйти в меню")
-	quit.pressed.connect(_ask_exit)
+	quit.pressed.connect(func() -> void: exit_requested.emit())
 	_sub = PanelContainer.new()
 	_sub.visible = false
 	_sub.custom_minimum_size = Vector2(640, 0)
@@ -3476,58 +3458,6 @@ func _back_to_menu() -> void:
 	_menu.visible = true
 
 
-## «Сохранить»: название и новый слот или перезапись своего (как в других играх).
-func _open_save() -> void:
-	if world_id.is_empty():
-		_menu.visible = false
-		save_requested.emit("", "")
-		return
-	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", 10)
-	body.add_child(_label("Название", 18, MUTED))
-	var edit := LineEdit.new()
-	edit.text = Worlds.new_save_id(world_id)[1]
-	edit.max_length = 40
-	edit.select_all_on_focus = true
-	edit.custom_minimum_size = Vector2(0, 58)
-	edit.add_theme_font_size_override("font_size", 22)
-	body.add_child(edit)
-	var fresh := _menu_button(body, "Новое сохранение")
-	fresh.add_theme_stylebox_override("normal", btn_box(GREEN))
-	var done := func(sid: String, name: String) -> void:
-		_sub.visible = false
-		edit.release_focus()
-		save_requested.emit(sid, name)
-	fresh.pressed.connect(func() -> void: done.call("", edit.text.strip_edges()))
-	var hint := _label("Или перезаписать своё (название — из поля, если его меняли):", 16, MUTED)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(560, 0)
-	body.add_child(hint)
-	var sv := SavesView.new()
-	sv.save_mode = true
-	sv.show_world(world_id)
-	var start_name := edit.text
-	sv.slot_chosen.connect(func(sid: String, old_name: String) -> void:
-		var typed := edit.text.strip_edges()
-		done.call(sid, typed if not typed.is_empty() and typed != start_name else old_name))
-	body.add_child(sv)
-	_open_sub("Сохранить", body, [["Назад", _back_to_menu]])
-
-
-func _open_load() -> void:
-	var sv := SavesView.new()
-	sv.show_world(world_id)
-	sv.load_requested.connect(func(sid: String) -> void:
-		_sub.visible = false
-		load_requested.emit(sid))
-	_open_sub("Загрузить", sv, [["Назад", _back_to_menu]])
-	var warn := _label("Несохранённый прогресс пропадёт — сначала «Сохранить», если он нужен.", 16, MUTED)
-	warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	warn.custom_minimum_size = Vector2(600, 0)
-	_sub_box.add_child(warn)
-	_sub_box.move_child(warn, 1)
-
-
 ## Справочник ресурсов: все ресурсы игры; нажали — под ним подсказка, где искать.
 ## standalone — открыт с верхней панели (закрывается целиком), иначе — из меню.
 var _last_inventory := {}
@@ -3583,36 +3513,9 @@ func _open_resources(standalone: bool) -> void:
 
 
 func _open_settings() -> void:
-	var box := VBoxContainer.new()
-	var sv := SettingsView.new()
-	sv.changed.connect(func(key: String, value: Variant) -> void: setting_changed.emit(key, value))
-	box.add_child(sv)
-	var st := _label("3D-модель: %s." % ModelSprites.status, 15, MUTED)
-	st.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	st.custom_minimum_size = Vector2(SettingsView.HINT_W, 0)
-	box.add_child(st)
-	_open_sub("Настройки", box, [["Назад", _back_to_menu]])
-
-
-## Выйти в главное меню: с сохранением при выходе — сразу, без него — спросить.
-func _ask_exit() -> void:
-	if bool(Settings.get_value("save_on_exit")):
-		_menu.visible = false
-		exit_requested.emit(true)
-		return
-	var text := _label("Сохранение при выходе выключено. Сохранить игру перед выходом?", 20, Color(0.9, 0.92, 0.96))
-	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	text.custom_minimum_size = Vector2(600, 0)
-	_open_sub("Выйти в меню", null, [
-		["Сохранить и выйти", func() -> void:
-			_sub.visible = false
-			exit_requested.emit(true), GREEN],
-		["Без сохранения", func() -> void:
-			_sub.visible = false
-			exit_requested.emit(false), RED],
-		["Отмена", _back_to_menu]])
-	_sub_box.add_child(text)
-	_sub_box.move_child(text, 1)
+	var settings := SettingsView.new()
+	settings.changed.connect(func(key: String, value: Variant) -> void: setting_changed.emit(key, value))
+	_open_sub("Настройки", settings, [["Назад", _back_to_menu]])
 
 
 ## «Назад» на телефоне: закрыть верхнее окно, а если ничего не открыто — открыть меню.

@@ -221,13 +221,20 @@ func test_action_sound_events() -> void:
 	colony.start_new(0)
 	var universe := Universe.new()
 	var discoveries: Array[String] = []
+	var announcements: Array[String] = []
+	colony.event_logged.connect(func(message: String, _style: String) -> void:
+		if message.begins_with("Новая находка"):
+			announcements.append(message))
 	colony.finding_discovered.connect(func(key: String) -> void:
 		if universe.register_finding(key):
 			discoveries.append(key))
+	for material in [Mat.TOPSOIL, Mat.SAND, Mat.GRAVEL, Mat.GRANITE, Mat.KIMBERLITE, Mat.ROCK_SALT]:
+		colony.note_discovery(material, Vector2i.ZERO)
+	check(discoveries.is_empty() and announcements.is_empty(), "почва, песок и обычная порода открываются без уведомления и звука")
 	colony.note_discovery(Mat.COPPER_ORE, Vector2i.ZERO)
 	colony.note_discovery(Mat.COPPER_ORE, Vector2i.ONE)
 	colony.note_discovery(Mat.IRON_ORE, Vector2i.ONE)
-	check(discoveries.size() == 2, "разные первые находки звучат, повторная залежь молчит")
+	check(discoveries.size() == 2 and announcements.size() == 2, "разные первые находки звучат, повторная залежь молчит")
 	var restored := Universe.new()
 	restored.load_dict(universe.to_dict({}))
 	check(not restored.register_finding(Colony.finding_id(Mat.COPPER_ORE)), "найденное помнится после сохранения")
@@ -4731,7 +4738,7 @@ func _test_ruby_deposit_yield(gen: WorldGen) -> void:
 	var restored := Colony.new(restored_world)
 	SaveSystem.apply(saved, restored_world, restored)
 	for c in cells.slice(2):
-		restored._complete_dig(c, null, null, "Бур")
+		restored._complete_dig(c, null, null)
 	check(restored.drop_total("ruby") == 15, "небольшое месторождение после загрузки даёт 15 рубинов")
 	# В этом гнезде осталась одна природная рубиновая клетка.
 	var single := Vector2i(-1579, 714)
@@ -5166,7 +5173,7 @@ func test_drill_finder_log() -> void:
 	logs.clear()
 	colony._complete_dig(c, null, null)
 	found = logs.filter(func(t: String) -> bool: return "железная руда" in t)
-	check(found.size() == 1 and found[0].begins_with("Гаврики нашли"), "без копавшего — «Гаврики нашли…» (%s)" % [found])
+	check(found.is_empty(), "повторная железная руда не даёт уведомления (%s)" % [found])
 
 
 ## В списках «+ Шахтёр» и «+ Строитель» — настоящая скорость работы: мутации (рог, длинные руки,

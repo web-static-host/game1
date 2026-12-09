@@ -2,7 +2,7 @@ extends Node2D
 ## Точка входа: собирает мир, колонию, камеру, интерфейс; режимы стройки,
 ## сохранение и оффлайн-прогресс.
 
-const AUTOSAVE_SEC := 30.0
+const AUTOSAVE_SEC := 120.0
 ## Сколько времени отсутствия засчитывается (стимул заходить регулярно).
 const OFFLINE_CAP_SEC := 1.0 * 3600.0
 ## Повышенные скорости доступны только скриптам замера производительности.
@@ -117,7 +117,7 @@ var _wall_choice := {}
 func _ready() -> void:
 	# Шрифт игры — и для подписей в мире (они берут шрифт по умолчанию).
 	ThemeDB.fallback_font = Fonts.bold()
-	ModelSprites.enabled = bool(Settings.get_value("models"))
+	ModelSprites.enabled = true
 	_background = bool(Settings.get_value("background"))
 	# Что запускаем: мир и сохранение из меню; без меню (инструменты) — один файл, как раньше.
 	_world_id = str(Worlds.launch.get("world", ""))
@@ -161,13 +161,12 @@ func _ready() -> void:
 		if _world_id.is_empty() or bool(Worlds.launch.get("offline", false)):
 			_apply_offline(float(data.get("saved_at", 0.0)))
 		universe.restore_reward_boosts(str(data.get("active", "earth")))
-	hud.world_id = _world_id
 	world_view.focus_cell(start)
 	_update_status()
 	if data.get("active", "earth") != "earth":
 		_switch_world(str(data["active"]))
 	# Новый мир сразу получает автосохранение — он появится в «Продолжить».
-	if data.is_empty() and not _world_id.is_empty():
+	if not _world_id.is_empty() and (data.is_empty() or Worlds.launch.get("save", "") != Worlds.AUTO):
 		_save()
 	_loading_begin("Создание мира" if data.is_empty() else "Загрузка: %s" % Planet.planet_name(_planet), 0.5)
 	if data.is_empty():
@@ -220,7 +219,7 @@ func _loading_tick() -> bool:
 
 ## Игру закрыли (любым способом) — сохраняем последнее состояние.
 func _exit_tree() -> void:
-	if world != null and bool(Settings.get_value("save_on_exit")):
+	if world != null:
 		_save()
 
 
@@ -285,15 +284,7 @@ func _build_scene() -> void:
 		hud.log_event("Еда: " + " · ".join(parts), "info"))
 	hud.build_opened.connect(func() -> void: hud.set_build_rooms(_build_room_items(), _build_tool_locks()))
 	hud.home_pressed.connect(func() -> void: world_view.focus_cell(_home + Vector2i(0, -3)))
-	hud.export_pressed.connect(_export_save)
 	hud.log_pressed.connect(func(at: Vector2i) -> void: world_view.focus_cell(at))
-	hud.save_requested.connect(func(sid: String, name: String) -> void:
-		if _world_id.is_empty():
-			_save()
-			hud.log_event("Игра сохранена", "good")
-			return
-		hud.log_event("Сохранено: %s" % _save(true, sid, name), "good"))
-	hud.load_requested.connect(_load_save)
 	hud.exit_requested.connect(_exit_to_menu)
 	hud.science_pressed.connect(_show_science)
 	hud.people_pressed.connect(_show_people)
@@ -357,11 +348,9 @@ func _process(delta: float) -> void:
 		_update_status()
 		_refresh_info()
 		_update_repair_badge()
-	# Автосохранение — раз в столько минут, сколько выбрано в настройках (0 — выключено).
-	var every := int(Settings.get_value("autosave_min")) * 60.0 if _world_id.is_empty() == false else AUTOSAVE_SEC
-	if every > 0.0 and not _away:
+	if not _away:
 		_autosave += delta
-		if _autosave >= every:
+		if _autosave >= AUTOSAVE_SEC:
 			_autosave = 0.0
 			_save()
 
@@ -377,8 +366,7 @@ func _notification(what: int) -> void:
 			# Сохраняемся: свёрнутую игру система может выгрузить.
 			if world != null and not _away:
 				_away = true
-				if bool(Settings.get_value("save_on_exit")):
-					_save()
+				_save()
 				var already_paused := (hud != null and hud.game_paused()) or (_rewarded_ads != null and _rewarded_ads.showing)
 				_paused_at = 0.0 if already_paused else Time.get_unix_time_from_system()
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
@@ -392,51 +380,28 @@ func _notification(what: int) -> void:
 			if hud != null:
 				hud.back_pressed()
 		NOTIFICATION_WM_CLOSE_REQUEST:
-			if world != null and bool(Settings.get_value("save_on_exit")):
+			if world != null:
 				_save()
 
 
 ## Настройку поменяли в меню игры.
 func _on_setting(key: String, value: Variant) -> void:
 	match key:
-		"models":
-			ModelSprites.enabled = bool(value)
-			world_view.units_layer.refresh()
 		"background":
 			_background = bool(value)
-		"autosave_min":
-			_autosave = 0.0
 		"sound":
 			_audio.set_enabled(bool(value))
 
 
-## Выйти в главное меню (сохранившись, если так настроено).
-func _exit_to_menu(save: bool) -> void:
-	if save:
-		_save()
+func _exit_to_menu() -> void:
+	_save()
 	_restarting = true
 	get_tree().change_scene_to_file("res://scenes/menu.tscn")
 
 
-## Загрузить другое сохранение этого мира: сцена собирается заново.
-func _load_save(sid: String) -> void:
-	_restarting = true
-	var pic := LoadingScreen.pick_picture()
-	Worlds.launch = {"world": _world_id, "save": sid, "offline": false, "picture": pic}
-	# Экран загрузки — сразу, пока сохранение читается (кадр, чтобы он успел показаться).
-	var ls := LoadingScreen.make(pic)
-	add_child(ls)
-	ls.set_progress(0.05, "Загрузка сохранения")
-	await get_tree().process_frame
-	await get_tree().process_frame
-	get_tree().reload_current_scene()
-
-
-## Сохранить: в автосохранение мира или (manual) в сохранение игрока: в слот sid (пусто —
-## новый) под названием name (пусто — «Сохранение N» или прежнее имя слота).
-func _save(manual := false, sid := "", name := "") -> String:
+func _save() -> void:
 	if _restarting:
-		return ""
+		return
 	_cameras[_planet] = world_view.camera_cell()
 	var earth: Dictionary = universe.worlds[0]
 	var data := SaveSystem.serialize(earth["world"], earth["colony"], _cameras.get("earth", world_view.camera_cell()))
@@ -448,39 +413,11 @@ func _save(manual := false, sid := "", name := "") -> String:
 	data["cameras"] = cams
 	if _world_id.is_empty():
 		SaveSystem.write(data)
-		return ""
+		return
 	var earth_colony: Colony = earth["colony"]
-	var info := {"units": earth_colony.units.size(), "date": earth_colony.date_text().split(" · ")[-1],
-		"depth": maxi(0, earth_colony.deepest_y - _home.y)}
-	if manual:
-		var ns := Worlds.new_save_id(_world_id)
-		if not sid.is_empty():
-			ns[0] = sid
-		info["name"] = name if not name.is_empty() else ns[1]
-		Worlds.write_save(_world_id, ns[0], data, info)
-		return info["name"]
-	info["name"] = "Автосохранение"
+	var info := {"name": "Автосохранение", "units": earth_colony.units.size(),
+		"date": earth_colony.date_text().split(" · ")[-1], "depth": maxi(0, earth_colony.deepest_y - _home.y)}
 	Worlds.write_save(_world_id, Worlds.AUTO, data, info)
-	return info["name"]
-
-
-## Сохранение — файлом в «Загрузки» телефона: его можно прислать, чтобы разобрать ошибку.
-func _export_save() -> void:
-	_save()
-	var data := SaveSystem.load_data(Worlds.save_path(_world_id, Worlds.AUTO)) if not _world_id.is_empty() else SaveSystem.load_data()
-	var name := "gavriki_%s.json" % Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var dirs := [OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS), OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS), OS.get_user_data_dir()]
-	for d in dirs:
-		if str(d).is_empty():
-			continue
-		var path := str(d).path_join(name)
-		var f := FileAccess.open(path, FileAccess.WRITE)
-		if f != null:
-			f.store_string(JSON.stringify(data))
-			f.close()
-			hud.show_message("Сохранение в файл", "Файл сохранён:\n%s\n\nЕго можно прислать (например, загрузить на GitHub рядом со скриншотами)." % path)
-			return
-	hud.show_message("Сохранение в файл", "Не удалось записать файл: нет доступа к памяти телефона.")
 
 
 ## События колонии — в журнал; с других планет — только важное, с названием планеты.
@@ -1986,10 +1923,16 @@ func _reward_offer(p: Project) -> Dictionary:
 	if boost.project_id == p.id and boost.kind != RewardBoost.Kind.NONE:
 		return {"text": "%s ×2 · %s" % [RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]}
 	var kind := colony.reward_kind(p)
-	if kind == RewardBoost.Kind.NONE or p.paused or not _can_offer_rewards():
+	if kind == RewardBoost.Kind.NONE or not _rewarded_ads.is_configured():
 		return {}
-	return {"text": "Ролик · %s ×2 на 5 мин" % RewardBoost.TITLES[kind],
-		"show": _show_reward_ad.bind(p)}
+	var title := "%s ×2" % RewardBoost.TITLES[kind]
+	if p.paused:
+		return {"text": "%s · снимите с паузы" % title}
+	if not universe.reward_boost_world().is_empty():
+		return {"text": "%s · действует другой бонус" % title}
+	if not _can_offer_rewards():
+		return {"text": "%s · ждём ролик" % title}
+	return {"text": "Ролик · %s на 5 мин" % title, "show": _show_reward_ad.bind(p)}
 
 
 func _can_offer_rewards() -> bool:

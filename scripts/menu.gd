@@ -167,7 +167,7 @@ func _root() -> void:
 
 func _worlds() -> void:
 	_title("Миры")
-	var hint := Hud._label("Каждый мир — отдельная игра со своими сохранениями.", 17, Hud.MUTED)
+	var hint := Hud._label("Каждый мир сохраняется автоматически.", 17, Hud.MUTED)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_content.add_child(hint)
 	_button(_content, "Новый мир", func() -> void: _open("new"), Hud.GREEN)
@@ -225,12 +225,6 @@ func _world(wid: String) -> void:
 		Worlds.delete(wid)
 		_back())
 	row.add_child(del)
-	var list := _scroll()
-	var sv := SavesView.new()
-	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list.add_child(sv)
-	sv.show_world(wid)
-	sv.load_requested.connect(func(sid: String) -> void: _play(wid, sid, false))
 	_button(_content, "Назад", _back)
 
 

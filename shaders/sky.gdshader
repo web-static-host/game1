@@ -6,7 +6,7 @@ uniform sampler2D near_hills : source_color, filter_linear_mipmap, repeat_disabl
 uniform sampler2D next_mountains : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D next_forest : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D next_near_hills : source_color, filter_linear_mipmap, repeat_disable;
-uniform sampler2D clouds : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2DArray clouds : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D sky_tex : source_color, filter_linear_mipmap, repeat_disable;
 
 uniform vec3 geo_mountains = vec3(36.0, -6.354, 18.916);
@@ -81,8 +81,10 @@ vec4 drifting_cloud(float cx, float above) {
 	float height = width * 160.0 / 384.0;
 	float left = h01(slot, 23.0) * (30.0 - width);
 	float base = 8.0 + h01(slot, 24.0) * 5.0;
-	vec2 grad = vec2(cx / width / 5.0, -above / height);
-	vec2 dx = dFdx(grad), dy = dFdy(grad);
+	// Соседние слоты могут иметь разный размер. Берём производные до масштабирования.
+	vec2 coord = vec2(cx, -above);
+	vec2 inv_size = 1.0 / vec2(width, height);
+	vec2 dx = dFdx(coord) * inv_size, dy = dFdy(coord) * inv_size;
 	float u = (cx - slot * 30.0 - left) / width;
 	float v = 1.0 - (above - base) / height;
 	if (h01(slot, 20.0) >= 0.7 || u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) {
@@ -91,8 +93,10 @@ vec4 drifting_cloud(float cx, float above) {
 	float k = floor(h01(slot, 21.0) * 4.999);
 	if (h01(slot, 25.0) > 0.5) {
 		u = 1.0 - u;
+		dx.x = -dx.x;
+		dy.x = -dy.x;
 	}
-	return textureGrad(clouds, vec2((k + u) / 5.0, v), dx, dy);
+	return textureGrad(clouds, vec3(u, v, k), dx, dy);
 }
 
 void fragment() {
