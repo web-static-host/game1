@@ -2006,9 +2006,10 @@ func _show_reward_list() -> void:
 			continue
 		var detail := p.phase_name()
 		var glyph: String = KIND_GLYPHS.get(p.kind, "room")
+		var texture_path := ""
 		if kind == RewardBoost.Kind.HARVEST:
 			detail = "двойной урожай"
-			glyph = "harvest"
+			texture_path = "res://assets/furniture/" + ROOM_PICS[RoomType.FARM] + ".png"
 		elif kind == RewardBoost.Kind.SCIENCE:
 			detail = Research.tech_name(colony.research.current)
 			glyph = "flask"
@@ -2019,6 +2020,7 @@ func _show_reward_list() -> void:
 			"name": "%s ×2 · %s" % [RewardBoost.TITLES[kind], p.title()],
 			"info": "%s · %s · %s" % [detail, location, colony._depth_text(center)],
 			"glyph": glyph,
+			"tex": texture_path,
 			"button": "Смотреть ролик",
 			"style": "reward",
 			"pick": func() -> void:
