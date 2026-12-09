@@ -2307,14 +2307,13 @@ func test_reward_boosts() -> void:
 	check(loaded.reward_boost.applies(RewardBoost.Kind.BUILD, room.id) and loaded.reward_boost.remaining == 175.0,
 		"остаток времени рекламы сохраняется вместе с колонией")
 	room.phase = Project.Phase.DONE
-	colony.tick_reward_boost(1.0)
-	check(boost.kind == RewardBoost.Kind.NONE and boost.cooldown == RewardBoost.COOLDOWN,
-		"завершив стройку, запускаем паузу между бонусами")
-	colony.tick_reward_boost(RewardBoost.COOLDOWN)
+	colony.tick_reward_boost(0.0)
+	check(boost.kind == RewardBoost.Kind.NONE and boost.remaining == 0.0,
+		"завершение стройки сразу освобождает бонус")
 
 	room.purpose = RoomType.FARM
 	worker.task = Unit.Task.FARM
-	check(boost.start(colony.reward_kind(room), room.id), "бонус урожая можно запустить на ферме")
+	check(boost.start(colony.reward_kind(room), room.id), "бонус урожая можно запустить сразу после стройки")
 	room.farm_progress = RoomType.FARM_CYCLE
 	colony._work(worker, 0.05)
 	check(colony.output_held(room) == 2, "удвоенный урожай поступает в ящики фермы")
@@ -2323,12 +2322,12 @@ func test_reward_boosts() -> void:
 	colony._work(worker, 0.05)
 	check(colony.output_held(room) == Colony.PRODUCE_CAP, "удвоенный урожай учитывает вместимость ящиков")
 	colony.tick_reward_boost(RewardBoost.DURATION)
-	colony.tick_reward_boost(RewardBoost.COOLDOWN)
 
 	room.purpose = RoomType.LAB
 	colony.research.start("pottery")
 	worker.task = Unit.Task.RESEARCH
-	check(boost.start(colony.reward_kind(room), room.id, "pottery"), "бонус привязан к исследованию и лаборатории")
+	check(boost.start(colony.reward_kind(room), room.id, "pottery"),
+		"бонус науки можно запустить сразу после истечения бонуса урожая")
 	colony._work(worker, 0.05)
 	var boosted_research := colony.research.progress
 	colony.offline = true
@@ -2338,6 +2337,19 @@ func test_reward_boosts() -> void:
 	colony.research.add(10000.0)
 	colony.tick_reward_boost(0.05)
 	check(boost.kind == RewardBoost.Kind.NONE, "после завершения исследования бонус останавливается")
+
+	var legacy := RewardBoost.new()
+	legacy.load_dict({"kind": RewardBoost.Kind.NONE, "cooldown": 900.0})
+	check(legacy.start(RewardBoost.Kind.BUILD, room.id), "сохранённая прежней версией пауза игнорируется")
+
+	var universe := Universe.new()
+	universe.add_world("earth", colony.world, colony)
+	universe.add_world("venus", loaded.world, loaded)
+	room.phase = Project.Phase.BUILD
+	boost.start(RewardBoost.Kind.BUILD, room.id)
+	universe.restore_reward_boosts("venus")
+	check(universe.reward_boost_world().get("planet") == "venus" and boost.kind == RewardBoost.Kind.NONE,
+		"из старого сохранения с двумя бонусами остаётся бонус активной планеты")
 
 	var ads := RewardedAds.new()
 	var grants := [0]

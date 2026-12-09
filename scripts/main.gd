@@ -160,6 +160,7 @@ func _ready() -> void:
 		# (вышли и вернулись), а не когда загружают старое сохранение.
 		if _world_id.is_empty() or bool(Worlds.launch.get("offline", false)):
 			_apply_offline(float(data.get("saved_at", 0.0)))
+		universe.restore_reward_boosts(str(data.get("active", "earth")))
 	hud.world_id = _world_id
 	world_view.focus_cell(start)
 	_update_status()
@@ -266,6 +267,7 @@ func _build_scene() -> void:
 	_rewarded_ads = RewardedAds.new()
 	add_child(_rewarded_ads)
 	hud.ad_privacy_pressed.connect(_rewarded_ads.show_privacy)
+	hud.rewards_pressed.connect(_show_reward_list)
 
 	camera.tapped.connect(_on_tap)
 	camera.grab_test = _grab_test
@@ -323,8 +325,10 @@ func _process(delta: float) -> void:
 	for e in universe.worlds:
 		var local_colony: Colony = e["colony"]
 		local_colony.update(step)
-		if dt > 0.0:
+		if local_colony.reward_boost.kind != RewardBoost.Kind.NONE:
 			local_colony.tick_reward_boost(dt)
+			if local_colony.reward_boost.kind == RewardBoost.Kind.NONE:
+				_status_timer = 0.0
 	universe.update(step)
 	if step > 0.0:
 		var ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -1982,27 +1986,68 @@ func _reward_offer(p: Project) -> Dictionary:
 	if boost.project_id == p.id and boost.kind != RewardBoost.Kind.NONE:
 		return {"text": "%s ×2 · %s" % [RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]}
 	var kind := colony.reward_kind(p)
-	if kind == RewardBoost.Kind.NONE or p.paused or boost.kind != RewardBoost.Kind.NONE or boost.cooldown > 0.0 \
-			or not _rewarded_ads.available:
+	if kind == RewardBoost.Kind.NONE or p.paused or not _can_offer_rewards():
 		return {}
 	return {"text": "Ролик · %s ×2 на 5 мин" % RewardBoost.TITLES[kind],
 		"show": _show_reward_ad.bind(p)}
 
 
+func _can_offer_rewards() -> bool:
+	return _rewarded_ads.available and not _rewarded_ads.showing and universe.reward_boost_world().is_empty()
+
+
+func _show_reward_list() -> void:
+	if not _can_offer_rewards() or hud.menu_open():
+		return
+	var items: Array[Dictionary] = []
+	for p in colony.projects:
+		var kind := colony.reward_kind(p)
+		if p.paused or kind == RewardBoost.Kind.NONE:
+			continue
+		var detail := p.phase_name()
+		var glyph: String = KIND_GLYPHS.get(p.kind, "room")
+		if kind == RewardBoost.Kind.HARVEST:
+			detail = "двойной урожай"
+			glyph = "harvest"
+		elif kind == RewardBoost.Kind.SCIENCE:
+			detail = Research.tech_name(colony.research.current)
+			glyph = "flask"
+		var center := p.rect.get_center()
+		var offset := center.x - colony.home.x
+		var location := "%d м %s базы" % [absi(offset), "левее" if offset < 0 else "правее"] if offset != 0 else "у базы"
+		items.append({
+			"name": "%s ×2 · %s" % [RewardBoost.TITLES[kind], p.title()],
+			"info": "%s · %s · %s" % [detail, location, colony._depth_text(center)],
+			"glyph": glyph,
+			"button": "Смотреть ролик",
+			"style": "reward",
+			"pick": func() -> void:
+				hud.close_choice()
+				_show_reward_ad(p),
+		})
+	if not items.is_empty():
+		hud.show_reward_list(items)
+
+
 func _show_reward_ad(p: Project) -> void:
 	var kind := colony.reward_kind(p)
-	if kind == RewardBoost.Kind.NONE or not _reward_offer(p).has("show") or hud.menu_open():
+	if kind == RewardBoost.Kind.NONE or p.paused or colony.project_by_id(p.id) != p \
+			or not _can_offer_rewards() or hud.menu_open():
 		return
 	var target_colony := colony
 	var technology := colony.research.current if kind == RewardBoost.Kind.SCIENCE else ""
 	var reward := func() -> void:
-		if target_colony.project_by_id(p.id) == p and target_colony.reward_kind(p) == kind \
+		if universe.reward_boost_world().is_empty() and not p.paused \
+				and target_colony.project_by_id(p.id) == p and target_colony.reward_kind(p) == kind \
 				and (kind != RewardBoost.Kind.SCIENCE or target_colony.research.current == technology) \
 				and target_colony.reward_boost.start(kind, p.id, technology):
 			_save()
+			_status_timer = 0.0
 			hud.log_event("%s ×2 на 5 минут" % RewardBoost.TITLES[kind], "good", p.rect.get_center())
-	_rewarded_ads.show_ad(reward, func() -> void:
-		hud.log_event("Реклама пока недоступна", "info"))
+	if _rewarded_ads.show_ad(reward, func() -> void:
+		hud.log_event("Реклама пока недоступна", "info")):
+		hud.set_rewards_available(false)
+		_status_timer = 0.0
 
 
 func _show_project(p: Project) -> void:
@@ -4038,10 +4083,16 @@ func _update_science_badge() -> void:
 
 
 func _update_status() -> void:
-	var boost := colony.reward_boost
-	var bonus := "" if boost.kind == RewardBoost.Kind.NONE else "%s ×2 · %s" % [
-		RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]
+	var boost_world := universe.reward_boost_world()
+	var bonus := ""
+	if not boost_world.is_empty():
+		var boost := (boost_world["colony"] as Colony).reward_boost
+		bonus = "%s ×2 · %s" % [RewardBoost.TITLES[boost.kind], boost.time_text(boost.remaining)]
+		if boost_world["planet"] != _planet:
+			bonus += " · " + Planet.planet_name(boost_world["planet"])
 	hud.set_status(bonus)
+	hud.set_rewards_available(_can_offer_rewards() and colony.projects.any(func(p: Project) -> bool:
+		return not p.paused and colony.reward_kind(p) != RewardBoost.Kind.NONE))
 	hud.set_ad_privacy_visible(_rewarded_ads.privacy_required)
 	_update_science_badge()
 	var hungry := colony.starving_count()

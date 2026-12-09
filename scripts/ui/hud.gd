@@ -17,6 +17,7 @@ signal food_pressed
 ## Открыли меню стройки — main присылает плитки комнат (set_build_rooms).
 signal build_opened
 signal ad_privacy_pressed
+signal rewards_pressed
 signal science_pressed
 signal people_pressed
 ## Кнопка «Постройки»: список всех построек.
@@ -113,6 +114,7 @@ var _menu: PanelContainer
 var _menu_load: Button
 var _pause_btn: IconButton
 var _ad_privacy: Button
+var _reward_badge: Button
 var _reward_button: Button
 var _reward_show: Callable
 ## Окно поверх меню: «Загрузить», «Настройки», «Выйти в меню».
@@ -245,6 +247,19 @@ static func btn_box(col: Color, pressed := false) -> StyleBox:
 	if col.is_equal_approx(ACCENT):
 		return UiStyle.grad(UiStyle.ORANGE_A, UiStyle.ORANGE_B, 16, 10, pressed, false)
 	return UiStyle.tile(col, pressed)
+
+
+static func _style_reward_button(button: Button) -> void:
+	var light := Color("FFE06E")
+	var gold := Color("FFAD34")
+	var text_color := Color("381D0B")
+	button.add_theme_stylebox_override("normal", UiStyle.grad(light, gold, 14, 8))
+	button.add_theme_stylebox_override("hover", UiStyle.grad(light.lightened(0.18), gold.lightened(0.15), 14, 8))
+	for state in ["pressed", "hover_pressed"]:
+		button.add_theme_stylebox_override(state, UiStyle.grad(light, gold, 14, 8, true))
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(state, text_color)
+	button.add_theme_font_override("font", Fonts.black())
 
 
 static func _label(text: String, fs := 20, col := Color.WHITE) -> Label:
@@ -535,6 +550,20 @@ func _build_bottom(box: VBoxContainer) -> void:
 		close_overlays()
 		_menu_load.visible = not world_id.is_empty()
 		_menu.visible = open)
+	_reward_badge = Button.new()
+	_reward_badge.text = "×2"
+	_reward_badge.tooltip_text = "Доступные бонусы"
+	_reward_badge.focus_mode = Control.FOCUS_NONE
+	_reward_badge.add_theme_font_size_override("font_size", 28)
+	_style_reward_button(_reward_badge)
+	_reward_badge.hide()
+	add_child(_reward_badge)
+	_reward_badge.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_reward_badge.offset_right = -SIDE
+	_reward_badge.offset_left = -SIDE - menu.custom_minimum_size.x
+	_reward_badge.offset_bottom = -EDGE_BOTTOM - menu.custom_minimum_size.y - 10.0
+	_reward_badge.offset_top = _reward_badge.offset_bottom - 54.0
+	_reward_badge.pressed.connect(func() -> void: rewards_pressed.emit())
 
 
 func game_paused() -> bool:
@@ -1004,6 +1033,7 @@ func _build_panel() -> void:
 	_reward_button.focus_mode = Control.FOCUS_NONE
 	_reward_button.custom_minimum_size.y = 48
 	_reward_button.add_theme_font_size_override("font_size", 17)
+	_style_reward_button(_reward_button)
 	_reward_button.pressed.connect(func() -> void:
 		if _reward_show.is_valid():
 			_reward_show.call())
@@ -3380,6 +3410,34 @@ func set_ad_privacy_visible(visible_for_ads: bool) -> void:
 	_ad_privacy.visible = visible_for_ads
 
 
+func set_rewards_available(available: bool) -> void:
+	_reward_badge.visible = available and _choice == null and not (
+		info_visible() or _dialog.visible or _menu.visible or _sub.visible
+		or _build_row.visible or _placing or tool_open())
+
+
+func show_reward_list(items: Array[Dictionary]) -> void:
+	var content := _overlay("Бонусы ×2", "Посмотрите ролик, чтобы включить выбранный бонус на 5 минут.")
+	_choice.set_meta("rewards", true)
+	_reward_badge.hide()
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	var width := minf(900.0, size.x - 160.0)
+	for item in items:
+		rows.add_child(_list_row(item, width))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.add_child(rows)
+	content.add_child(scroll)
+	_choice_scroll = scroll
+	var fit := func() -> void:
+		scroll.custom_minimum_size = Vector2(width,
+			minf(rows.get_combined_minimum_size().y, maxf(76.0, size.y - 230.0)))
+	rows.minimum_size_changed.connect(fit)
+	fit.call()
+
+
 ## Окно поверх меню: заголовок, содержимое (с прокруткой) и кнопки внизу.
 func _open_sub(title: String, body: Control, buttons: Array) -> void:
 	for c in _sub_box.get_children():
@@ -3563,6 +3621,8 @@ func back_pressed() -> void:
 	# игра сворачивается.
 	if _dialog.visible:
 		_dialog.visible = false
+	elif _reward_list_open():
+		close_choice()
 	elif _sub.visible and _sub_standalone:
 		_sub_standalone = false
 		_sub.visible = false
@@ -3576,7 +3636,11 @@ func back_pressed() -> void:
 
 ## Открыто меню игры — время стоит.
 func menu_open() -> bool:
-	return _menu.visible or _sub.visible or (_dialog.visible and _dialog_pauses_game)
+	return _menu.visible or _sub.visible or (_dialog.visible and _dialog_pauses_game) or _reward_list_open()
+
+
+func _reward_list_open() -> bool:
+	return _choice != null and bool(_choice.get_meta("rewards", false))
 
 
 ## Кнопка меню: значок рядом с подписью.
@@ -3940,6 +4004,8 @@ func _list_row(it: Dictionary, w: float) -> Control:
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		b.add_theme_font_size_override("font_size", 16)
 		match it.get("style", ""):
+			"reward":
+				_style_reward_button(b)
 			"danger":
 				b.add_theme_stylebox_override("normal", btn_box(RED))
 			"primary":
@@ -4265,6 +4331,7 @@ func tool_open() -> bool:
 
 func close_choice() -> void:
 	if _choice != null:
+		_choice.hide()
 		_choice.queue_free()
 		_choice = null
 

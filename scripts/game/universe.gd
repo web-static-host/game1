@@ -46,6 +46,31 @@ func entry(planet: String) -> Dictionary:
 	return {}
 
 
+func reward_boost_world() -> Dictionary:
+	for e in worlds:
+		if (e["colony"] as Colony).reward_boost.kind != RewardBoost.Kind.NONE:
+			return e
+	return {}
+
+
+## В старых сохранениях могло работать по одному бонусу на планету.
+func restore_reward_boosts(preferred_planet: String) -> void:
+	var active: RewardBoost
+	for e in worlds:
+		var colony: Colony = e["colony"]
+		colony.tick_reward_boost(0.0)
+		var boost := colony.reward_boost
+		if boost.kind == RewardBoost.Kind.NONE:
+			continue
+		if active == null:
+			active = boost
+		elif e["planet"] == preferred_planet:
+			active.finish()
+			active = boost
+		else:
+			boost.finish()
+
+
 ## Семя мира планеты: своё, но всегда одно и то же для этой игры.
 func seed_for(planet: String) -> int:
 	return (base_seed * 1103515245 + planet.hash()) & 0x7FFFFFFF
