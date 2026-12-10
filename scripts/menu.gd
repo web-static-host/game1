@@ -32,9 +32,13 @@ func _ready() -> void:
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.custom_minimum_size = BOOT_LOGO.get_size()
 	bg.add_child(logo)
-	logo.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	logo.set_anchors_preset(Control.PRESET_CENTER)
+	var half := BOOT_LOGO.get_size() * 0.5
+	logo.offset_left = -half.x
+	logo.offset_top = -half.y
+	logo.offset_right = half.x
+	logo.offset_bottom = half.y
 	_showcase = MenuColony.new()
 	_showcase.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_showcase)
