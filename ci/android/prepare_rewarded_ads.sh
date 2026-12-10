@@ -31,13 +31,15 @@ sed -i -E \
     -e "s/(kotlinVersion[[:space:]]+: )'1\.9\.20'/\1'2.1.20'/" \
     "$template_dir/config.gradle"
 sed -i 's/gradle-8\.2-bin\.zip/gradle-8.11.1-bin.zip/' "$template_dir/gradle/wrapper/gradle-wrapper.properties"
+
+# Keep the existing package for ad test updates and their saved worlds.
 sed -i \
     -e 's|^gradle_build/use_gradle_build=false$|gradle_build/use_gradle_build=true|' \
     -e 's|^gradle_build/min_sdk=""$|gradle_build/min_sdk="24"|' \
     -e 's|^gradle_build/target_sdk=""$|gradle_build/target_sdk="35"|' \
     -e 's|^permissions/internet=false$|permissions/internet=true|' \
     -e 's|^architectures/x86_64=false$|architectures/x86_64=true|' \
-    -e 's|^package/unique_name="ru.vertikal.game"$|package/unique_name="ru.vertikal.game.adtest"|' \
+    -e 's|^package/unique_name="ru\.gavriki\.game"$|package/unique_name="ru.vertikal.game.adtest"|' \
     export_presets.cfg
 sed -i 's|^config/name="Гаврики"$|config/name="Гаврики · тест РСЯ"|' project.godot
 printf '\n[rewarded_ads]\n\nunit_id="%s"\n' "$unit_id" >> project.godot
