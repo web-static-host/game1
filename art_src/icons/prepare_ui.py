@@ -127,7 +127,7 @@ def render_control(name):
             check(color=LIGHT if name == "check" else TEAL)
     elif name in ("switch_on", "switch_off"):
         on = name == "switch_on"
-        box((1.5, 6, 22.5, 18), "#46a983" if on else "#52707a", TEAL if on else "#829ca1", 6)
+        box((1.5, 6, 22.5, 18), "#46a983" if on else "#52707a", corner=6)
         x = 16.4 if on else 7.6
         draw.ellipse(xy((x - 3.6, 8.3, x + 3.6, 15.5)), fill=LIGHT, outline=INK, width=4)
     elif name in ("play", "pause", "stop"):

@@ -36,6 +36,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable retryLoad = this::loadAd;
+    private String adUnitId;
     private RewardedAdLoader loader;
     private RewardedAd loadedAd;
     private RewardedAd showingAd;
@@ -65,7 +66,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
 
     @UsedByGodot
     public void prepare(String unitId) {
-        if (!DEMO_UNIT.equals(unitId)) {
+        if (unitId == null || (!DEMO_UNIT.equals(unitId) && !unitId.matches("R-M-[0-9]+-[0-9]+"))) {
             return;
         }
         uiHandler.post(() -> {
@@ -76,6 +77,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
             if (loader != null) {
                 loadAd();
             } else if (!initializing) {
+                adUnitId = unitId;
                 initializing = true;
                 YandexAds.setUserConsent(false);
                 YandexAds.setLocationTracking(false);
@@ -107,7 +109,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
         loadedAd = null;
         loading = true;
         emitSignal("availability", false);
-        loader.loadAd(new AdRequest.Builder(DEMO_UNIT).build(), new RewardedAdLoadListener() {
+        loader.loadAd(new AdRequest.Builder(adUnitId).build(), new RewardedAdLoadListener() {
             @Override
             public void onAdLoaded(@NonNull RewardedAd ad) {
                 if (destroyed) {
@@ -116,7 +118,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
                 loading = false;
                 loadedAd = ad;
                 loadedAt = SystemClock.elapsedRealtime();
-                Log.i(TAG, "Yandex demo ad loaded");
+                Log.i(TAG, "Yandex rewarded ad loaded");
                 emitSignal("availability", true);
                 uiHandler.postDelayed(retryLoad, MAX_AD_AGE_MS);
             }
@@ -127,7 +129,7 @@ public final class GavrikiRewardedAds extends GodotPlugin {
                     return;
                 }
                 loading = false;
-                Log.w(TAG, "Yandex demo load failed: " + error.getCode() + " " + error.getDescription());
+                Log.w(TAG, "Yandex rewarded ad load failed: " + error.getCode() + " " + error.getDescription());
                 uiHandler.postDelayed(retryLoad, RETRY_DELAY_MS);
             }
         });
@@ -154,27 +156,27 @@ public final class GavrikiRewardedAds extends GodotPlugin {
 
                 @Override
                 public void onAdShown() {
-                    Log.i(TAG, "Yandex demo ad shown");
+                    Log.i(TAG, "Yandex rewarded ad shown");
                 }
 
                 @Override
                 public void onRewarded(@NonNull Reward reward) {
                     if (!destroyed && showingAd == ad && !rewarded) {
                         rewarded = true;
-                        Log.i(TAG, "Yandex demo reward earned");
+                        Log.i(TAG, "Yandex reward earned");
                         emitSignal("reward_earned");
                     }
                 }
 
                 @Override
                 public void onAdDismissed() {
-                    Log.i(TAG, "Yandex demo ad dismissed; rewarded=" + rewarded);
+                    Log.i(TAG, "Yandex rewarded ad dismissed; rewarded=" + rewarded);
                     closeAd(ad, false);
                 }
 
                 @Override
                 public void onAdFailedToShow(@NonNull AdError error) {
-                    Log.w(TAG, "Yandex demo show failed: " + error);
+                    Log.w(TAG, "Yandex rewarded ad show failed: " + error);
                     closeAd(ad, true);
                 }
 

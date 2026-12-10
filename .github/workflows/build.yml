@@ -11,6 +11,10 @@ on:
         description: APK с тестовыми роликами РСЯ
         type: boolean
         default: false
+      rustore_release:
+        description: Релизный APK для RuStore под подпись разработчика
+        type: boolean
+        default: false
       rewarded_android_run:
         description: Run ID предыдущей тестовой сборки для проверки на Android
         type: string
@@ -43,6 +47,9 @@ jobs:
       contents: write
     container:
       image: barichello/godot-ci:4.4.1
+    env:
+      APK_PATH: ${{ inputs.rustore_release && 'build/gavriki.apk' || 'build/vertikal.apk' }}
+      REWARDED_MODE: ${{ inputs.rustore_release && 'rustore' || 'demo' }}
     steps:
       - uses: actions/checkout@v4
       - name: Шаблоны экспорта и настройки редактора
@@ -86,12 +93,13 @@ jobs:
           grep -E '^version/(code|name)=' export_presets.cfg
           grep '^config/version=' project.godot
       - name: Подготовка РСЯ
-        if: inputs.rewarded_test
+        if: inputs.rewarded_test || inputs.rustore_release
         shell: bash
         run: |
           set -eu
           bash ci/android/prepare_rewarded_ads.sh "${GODOT_VERSION}.stable" \
-            "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip"
+            "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip" \
+            "$REWARDED_MODE"
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
             sdk_manager=sdkmanager
             if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -101,14 +109,19 @@ jobs:
           fi
       - name: Сборка APK
         run: |
-          # Постоянный отладочный ключ: подпись одинаковая, APK ставится поверх старого.
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$GITHUB_WORKSPACE/ci/debug.keystore"
-          export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
-          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          if [ "$REWARDED_MODE" = rustore ]; then
+            export_mode=--export-release
+          else
+            # Постоянный отладочный ключ: APK ставится поверх старого.
+            export GODOT_ANDROID_KEYSTORE_DEBUG_PATH="$GITHUB_WORKSPACE/ci/debug.keystore"
+            export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+            export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+            export_mode=--export-debug
+          fi
           mkdir -p build
           godot --headless --path . --import
-          if ! godot --headless --path . --export-debug "Android" build/vertikal.apk > build/android-export.log 2>&1 \
-            || [ ! -s build/vertikal.apk ]; then
+          if ! godot --headless --path . "$export_mode" "Android" "$APK_PATH" > build/android-export.log 2>&1 \
+            || [ ! -s "$APK_PATH" ]; then
             cat build/android-export.log
             failure="$(tail -n 26 build/android-export.log)"
             failure="${failure//%/%25}"
@@ -117,28 +130,41 @@ jobs:
             exit 1
           fi
           ls -la build
-      - name: Проверка тестового APK
-        if: inputs.rewarded_test
+      - name: Проверка APK с РСЯ
+        if: inputs.rewarded_test || inputs.rustore_release
         shell: bash
         run: |
           set -eu
-          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
-          unzip -tq build/vertikal.apk
-          "$aapt" dump badging build/vertikal.apk > build/apk-info.txt
-          grep -F "package: name='ru.vertikal.game.adtest' " build/apk-info.txt
-          "$aapt" dump xmltree build/vertikal.apk AndroidManifest.xml > build/apk-manifest.txt
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -tq "$APK_PATH"
+          "$build_tools/aapt" dump badging "$APK_PATH" > build/apk-info.txt
+          if [ "$REWARDED_MODE" = rustore ]; then
+            package_id=ru.gavriki.game
+            unit_id=R-M-20630450-1
+            if grep -Fxq application-debuggable build/apk-info.txt \
+                || "$build_tools/apksigner" verify "$APK_PATH"; then
+              echo 'Ожидается релизный APK без подписи.' >&2
+              exit 1
+            fi
+          else
+            package_id=ru.vertikal.game.adtest
+            unit_id=demo-rewarded-yandex
+          fi
+          grep -F "package: name='$package_id' versionCode='$VERSION_CODE' versionName='$VERSION' " build/apk-info.txt
+          "$build_tools/aapt" dump xmltree "$APK_PATH" AndroidManifest.xml > build/apk-manifest.txt
           grep -F 'org.godotengine.plugin.v2.GavrikiRewardedAds' build/apk-manifest.txt
           grep -F 'com.yandex.mobile.ads.common.AdActivity' build/apk-manifest.txt
-          grep -F 'unit_id="demo-rewarded-yandex"' project.godot
+          unzip -p "$APK_PATH" assets/project.binary > build/project.binary
+          grep -aFq "$unit_id" build/project.binary
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.rewarded_test && 'gavriki-rsya-test-apk' || 'vertikal-debug-apk' }}
-          path: build/vertikal.apk
+          name: ${{ inputs.rustore_release && 'gavriki-rustore-unsigned-apk' || inputs.rewarded_test && 'gavriki-rsya-test-apk' || 'vertikal-debug-apk' }}
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
       # Прямая ссылка на APK без архива:
       # https://github.com/<владелец>/<репозиторий>/releases/latest/download/vertikal.apk
       - name: Публикация APK в Releases
-        if: ${{ !inputs.rewarded_test && github.ref_name != 'codex/rustore-rewarded' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ !inputs.rewarded_test && !inputs.rustore_release && github.ref_name != 'codex/rustore-rewarded' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
