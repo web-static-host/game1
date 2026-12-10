@@ -4,6 +4,7 @@ extends Control
 
 const GAME_SCENE := "res://scenes/main.tscn"
 const BG := Color(0.16, 0.08, 0.04)
+const BOOT_LOGO := preload("res://assets/logo/logo.png")
 const PANEL_W := 640.0
 const ROOT_PANEL_W := 400.0
 const SCREEN_MARGIN := 34.0
@@ -26,6 +27,14 @@ func _ready() -> void:
 	bg.color = BG
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
+	var logo := TextureRect.new()
+	logo.texture = BOOT_LOGO
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.custom_minimum_size = BOOT_LOGO.get_size()
+	bg.add_child(logo)
+	logo.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_showcase = MenuColony.new()
 	_showcase.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_showcase)
@@ -34,7 +43,11 @@ func _ready() -> void:
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_theme_constant_override("margin_left", roundi(SCREEN_MARGIN))
 	margin.add_theme_constant_override("margin_right", roundi(SCREEN_MARGIN))
+	margin.hide()
 	add_child(margin)
+	_showcase.first_frame_ready.connect(func() -> void:
+		logo.hide()
+		margin.show(), CONNECT_ONE_SHOT)
 	_row = HBoxContainer.new()
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(_row)

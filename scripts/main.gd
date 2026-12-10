@@ -3,8 +3,6 @@ extends Node2D
 ## сохранение и оффлайн-прогресс.
 
 const AUTOSAVE_SEC := 120.0
-## Сколько времени отсутствия засчитывается (стимул заходить регулярно).
-const OFFLINE_CAP_SEC := 1.0 * 3600.0
 ## Повышенные скорости доступны только скриптам замера производительности.
 const SPEEDS := [1.0, 2.0, 10.0, 20.0]
 ## Сколько миллисекунд кадра можно отдать симуляции.
@@ -43,7 +41,7 @@ var _status_timer := 0.0
 var _home := Vector2i.ZERO
 var _paused_at := 0.0
 ## Игра в фоне: пока игрок вышел, гаврики работают (оффлайн-прогресс). По умолчанию — нет.
-var _background := false
+var _background_minutes := 0
 ## Приложение свёрнуто — симуляция стоит.
 var _away := false
 var _restarting := false
@@ -118,7 +116,7 @@ func _ready() -> void:
 	# Шрифт игры — и для подписей в мире (они берут шрифт по умолчанию).
 	ThemeDB.fallback_font = Fonts.bold()
 	ModelSprites.enabled = true
-	_background = bool(Settings.get_value("background"))
+	_background_minutes = Settings.background_minutes()
 	# Что запускаем: мир и сохранение из меню; без меню (инструменты) — один файл, как раньше.
 	_world_id = str(Worlds.launch.get("world", ""))
 	var meta := Worlds.meta(_world_id) if not _world_id.is_empty() else {}
@@ -387,8 +385,8 @@ func _notification(what: int) -> void:
 ## Настройку поменяли в меню игры.
 func _on_setting(key: String, value: Variant) -> void:
 	match key:
-		"background":
-			_background = bool(value)
+		"background_minutes":
+			_background_minutes = int(value)
 		"sound":
 			_audio.set_enabled(bool(value))
 
@@ -886,9 +884,10 @@ func _update_season_sky(month: float) -> void:
 
 func _apply_offline(since_unix: float) -> void:
 	var away := Time.get_unix_time_from_system() - since_unix
-	if since_unix <= 0.0 or away < 60.0 or not _background:
+	if since_unix <= 0.0 or away < 60.0 or _background_minutes == 0:
 		return
-	var simulated := minf(away, OFFLINE_CAP_SEC)
+	var cap := _background_minutes * 60.0
+	var simulated := minf(away, cap)
 	var inv_before := colony.inventory.duplicate()
 	var built_before := _done_count()
 	var units_before := colony.units.size()
@@ -898,8 +897,8 @@ func _apply_offline(since_unix: float) -> void:
 			(e["colony"] as Colony).advance_offline(simulated)
 	universe.update(simulated)
 	var lines: PackedStringArray = ["Вас не было %s." % Fmt.duration(away)]
-	if away > OFFLINE_CAP_SEC:
-		lines.append("Гаврики работали первые %s — дальше им нужны ваши указания." % Fmt.duration(OFFLINE_CAP_SEC))
+	if away > cap:
+		lines.append("Гаврики работали первые %s — дальше им нужны ваши указания." % Fmt.duration(cap))
 	var built := _done_count() - built_before
 	if dug == 0 and built == 0 and inv_before == colony.inventory:
 		lines.append("Работы стояли: нет заданий.")

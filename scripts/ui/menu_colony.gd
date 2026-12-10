@@ -2,6 +2,8 @@ class_name MenuColony
 extends Control
 ## Пролёт над отдельным игровым миром. В фоне работают отрисовка мира и обычная ходьба.
 
+signal first_frame_ready
+
 const SKY := preload("res://shaders/sky.gdshader")
 const MODEL_PACK := "res://assets/menu/model_sheets.res"
 const TILE := ChunkView.TILE
@@ -158,7 +160,12 @@ func _process(delta: float) -> void:
 		_view.fast_load = false
 		_view.units_layer._process(0.0)
 		_view.units_layer.set_process(true)
+		if DisplayServer.get_name() != "headless":
+			await RenderingServer.frame_post_draw
+		if not is_inside_tree():
+			return
 		_picture.show()
+		first_frame_ready.emit()
 		return
 	_frame_saved = false
 	var dt := minf(delta, 0.1)

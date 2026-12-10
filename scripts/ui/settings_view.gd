@@ -9,8 +9,24 @@ const HINT_W := 460.0
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 10)
-	_check("background", "Игра в фоне",
-		"Включено — пока вас нет, гаврики работают (до 1 часа). Выключено — игра на паузе, пока вы не вернётесь.")
+	add_child(Hud._label("Прогресс в отсутствие", 22, Color.WHITE))
+	var durations := HBoxContainer.new()
+	durations.add_theme_constant_override("separation", 8)
+	add_child(durations)
+	var group := ButtonGroup.new()
+	var selected := Settings.background_minutes()
+	for minutes in Settings.BACKGROUND_MINUTES:
+		var button := Button.new()
+		button.text = "Выкл." if minutes == 0 else "%d мин" % minutes
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = minutes == selected
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size.y = 48
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(_apply.bind("background_minutes", minutes))
+		durations.add_child(button)
+	_hint("10, 20 и 30 минут — это примерно 1, 2 и 3 игровых месяца соответственно. Позаботьтесь, чтобы у гавриков хватило еды на это время.")
 	_check("sound", "Звуки игры", "Работа гавриков и события колонии.")
 
 
